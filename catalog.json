@@ -1,0 +1,43 @@
+[
+  {
+    "ref": "M033W",
+    "name": "Batterie Dell 63 Wh · 4 cellules",
+    "category": 3,
+    "models": [
+      "Dell Latitude 5420"
+    ],
+    "source": "https://www.dell.com/en-us/shop/dell-4-cell-63-wh-lithium-ion-replacement-battery-for-select-laptops/apd/cpx-m033w/pc-accessories"
+  },
+  {
+    "ref": "2PFPW",
+    "name": "Batterie Dell 42 Wh · 3 cellules",
+    "category": 3,
+    "models": [
+      "Dell Latitude 5300 2-in-1",
+      "Dell Latitude 5300 2-in-1 Chromebook",
+      "Dell Latitude 5310",
+      "Dell Latitude 5310 2-in-1",
+      "Dell Latitude 7300",
+      "Dell Latitude 7400"
+    ],
+    "source": "https://www.dell.com/en-us/shop/parts/apd/cpx-2pfpw"
+  },
+  {
+    "ref": "SNPV0M5RC/8G",
+    "name": "Mémoire Dell 8 Go DDR4 · UDIMM 3 200 MT/s",
+    "category": 5,
+    "models": [
+      "Dell OptiPlex 3050 Small Form Factor",
+      "Dell OptiPlex 3050 Tower",
+      "Dell OptiPlex 3060 Small Form Factor",
+      "Dell OptiPlex 3060 Tower",
+      "Dell OptiPlex 3070 Small Form Factor",
+      "Dell OptiPlex 3070 Tower",
+      "Dell OptiPlex 3080 Small Form Factor",
+      "Dell OptiPlex 3080 Tower",
+      "Dell OptiPlex 5050 Small Form Factor",
+      "Dell OptiPlex 5050 Tower"
+    ],
+    "source": "https://www.dell.com/en-us/shop/dell-parts-upgrades/apd/dell-memory-upgrade-module/njnj7d/snpv0m5rc-8g"
+  }
+]
