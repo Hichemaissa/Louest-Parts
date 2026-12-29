@@ -9,8 +9,55 @@
 <div class=search><svg width=23 height=23 fill=none stroke="#566c82" stroke-width=2><circle cx=10 cy=10 r=7/><path d="M15 15L21 21"/></svg><input type=search id=q list=suggestions placeholder="Modèle, référence ou pièce…" aria-label=Recherche><select id=mode aria-label="Source"><option value=all>Catalogue</option><option value=demo>Démo</option><option value=user>Mes pièces</option></select></div>
 <datalist id=suggestions></datalist><div class=filters id=filters></div><div class=line><b id=matches></b><select id=sort class=end aria-label=Trier><option value=0>Ordre initial</option><option value=1>Prix croissants</option><option value=-1>Prix décroissants</option></select></div>
 <div id=status role=status>Chargement du catalogue…</div><div hidden id=notice>Démonstration : les modèles, les prix et les compatibilités sont fictifs.</div><div id=results class=panel></div><div class=tools><button id=backup>Exporter mes pièces</button><button onclick="document.getElementById('file').click()">Importer une sauvegarde</button><input hidden id=file type=file accept=".json"></div></section>
-<aside class=panel id=quote><h1 id=printhead>Louest Parts</h1><div class=line><h2>Mon devis</h2><b class=count id=count></b><button class="end edit" id=clear>Vider</button></div><div id=basket></div>
-<footer>Sous-total des pièces <b id=sub></b></footer><footer><label for=labor>Main-d’œuvre (DA)</label><input type=number min=0 step=1 value=0 id=labor></footer><footer><label for=discount>Remise (DA)</label><input type=number min=0 step=1 value=0 id=discount></footer><footer class=total>Total <strong id=sum></strong></footer><button class="wide dark" id=printbtn onclick="print()">Imprimer ou enregistrer en PDF</button><p><small>Les pièces que vous ajoutez restent dans ce navigateur. Les prix sont en dinars algériens (DA).</small></p></aside></main>
+<aside class=panel id=quote><h1 id=printhead>Louest Parts</h1><div class=line><h2>Mon devis</h2><b class=count id=count></b><button class="end edit" id=clear>Vider</button></div><input id=client maxlength=80 placeholder="Nom du client (facultatif)" aria-label="Nom du client" class=wide><div id=basket></div>
+<footer>Sous-total des pièces <b id=sub></b></footer><footer><label for=labor>Main-d’œuvre (DA)</label><input type=number min=0 step=1 value=0 id=labor></footer><footer><label for=discount>Remise (DA)</label><input type=number min=0 step=1 value=0 id=discount></footer><footer class=total>Total <strong id=sum></strong></footer><button class="wide dark" id=printbtn onclick="print()">Imprimer ou enregistrer en PDF</button><button class="wide primary" id=archive>Enregistrer le devis</button>
+<details id=records><summary>Historique des devis</summary><input class=wide id=findQuote placeholder="Client, date ou numéro" aria-label="Chercher un devis"><div id=entries></div></details><small id=feedback role=status></small><p><small>Les devis et les pièces que vous ajoutez restent dans ce navigateur. Les prix sont en dinars algériens (DA).</small></p></aside></main>
 <dialog id=modal><form id=editor><div class=line><h2 id=heading></h2><button type=button class=end onclick="modal.close()">✕</button></div>
 <label>Désignation<input required id=part maxlength=90 pattern=".*\S.*"></label><label>Référence<input required id=code maxlength=55 pattern=".*\S.*"></label><label>Catégorie<select id=category></select></label><label>Modèles compatibles (séparez-les par des virgules)<input required id=models placeholder="Marque et modèle exacts" pattern=".*\S.*"></label><div class=line><label>Prix d’achat (DA)<input type=number min=0 max=999999999 id=buy></label><label>Majoration (%)<input type=number min=0 max=10000 step=any id=rate></label></div><label>Prix de vente (DA)<input required type=number min=0 max=999999999 id=cost></label><p id=gain class=muted></p><button class="primary wide">Enregistrer</button><button id=remove type=button class="wide edit">Supprimer cette pièce</button></form></dialog>
-<script src="./app.js?v=3"></script></html>
+<script src="./app.js?v=3"></script><article hidden id=receipt></article>
+<style>
+#records,#client,#archive,#findQuote{margin:10px 0}#records summary{cursor:pointer;font-weight:700;color:#086556}#entries div{padding:12px 0;border-bottom:1px solid #dae3ec;overflow-wrap:anywhere}#receipt{background:white;max-width:760px;margin:24px auto;padding:24px;overflow-wrap:anywhere}#receipt footer{position:static;break-inside:avoid}body.review main,body.review header{display:none!important}
+@media print{#records,#feedback,#quote>p{display:none}body.review main{display:none!important}#receipt{margin:0;padding:0}}
+</style>
+<script>
+(()=>{
+const slot='louest-parts.quotes.v1', read=()=>JSON.parse(localStorage.getItem(slot)||'[]')
+function list(){
+ try{
+ const records=read(),box=$('entries')
+ box.replaceChildren()
+ for(const q of records){
+ const title=q.id+' · '+q.date+' · '+q.name
+ if(!norm(title).includes(norm($('findQuote').value)))continue
+ const row=document.createElement('div')
+ row.innerHTML=esc(title)+'<br><b>'+esc(q.total)+'</b> <button>Voir</button> <button>Supprimer</button>'
+ row.children[2].onclick=()=>show(q)
+ row.children[3].onclick=()=>{
+ if(!confirm('Supprimer le devis '+q.id+' ?'))return
+ try{localStorage.setItem(slot,JSON.stringify(read().filter(x=>x.id!==q.id)));list()}catch{alert('Suppression impossible.')}
+ }
+ box.append(row)
+ }
+ if(!box.childElementCount)box.textContent='Aucun devis trouvé.'
+ }catch{$('entries').textContent='Historique indisponible.'}
+}
+function show(q){
+ const r=$('receipt')
+ r.innerHTML='<button>← Retour</button> <button>Imprimer / PDF</button><h1>Louest Parts</h1><h2>Devis '+esc(q.id)+'</h2>'+esc(q.date)+'<p>Client · '+esc(q.name)+'</p>'+q.rows.map(([name,ref,n,p])=>'<footer><div>'+esc(name)+'<br><small>'+esc(ref)+' · '+esc(n)+' × '+money(+p)+'</small></div><b>'+money(n*p)+'</b></footer>').join('')+'<footer>Sous-total <b>'+esc(q.sub)+'</b></footer><footer>Main-d’œuvre <b>'+money(+q.labor)+'</b></footer><footer>Remise <b>− '+money(+q.discount)+'</b></footer><footer class=total>Total <strong>'+esc(q.total)+'</strong></footer>'
+ const y=scrollY
+ r.firstChild.onclick=()=>{document.body.classList.remove('review');r.hidden=true;scrollTo(0,y)}
+ r.children[1].onclick=()=>print()
+ r.hidden=false;document.body.classList.add('review');scrollTo(0,0)
+}
+$('archive').onclick=()=>{
+ calc()
+ if(data===demo)return alert('Les devis de démonstration ne sont pas enregistrés.')
+ if($('printbtn').disabled)return alert('Ajoutez une pièce et vérifiez les montants.')
+ const q={id:'D-'+Date.now(),date:new Date().toLocaleDateString('fr-FR'),name:$('client').value.trim()||'Comptoir',rows:Object.entries(cart).map(([i,n])=>[data[i][0],data[i][1],n,data[i][4]]),sub:$('sub').textContent,total:$('sum').textContent,labor:$('labor').value,discount:$('discount').value}
+ try{localStorage.setItem(slot,JSON.stringify([q,...read()]))}catch{return alert('Stockage indisponible ou plein. Imprimez en PDF.')}
+ $('findQuote').value='';$('records').open=true;list();show(q)
+}
+$('records').ontoggle=$('findQuote').oninput=list
+$('clear').addEventListener('click',()=>$('client').value='')
+})()
+</script></html>
