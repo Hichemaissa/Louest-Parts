@@ -1050,7 +1050,7 @@ function lpSyncIndicator(state,connection,syncing,confirmed){
 function lpStatus(){
  if(!lpSession)return;
  $('lpConflict').hidden=!lpState?.conflict;
- $('lpLocalImport').hidden=false;
+ $('lpLocalImport').hidden=false;$('lpPriceCompare').hidden=false;
  $('lpLabel').textContent='Cloud · '+lpSession.user.email;
  const {kind,message,detail}=lpSyncIndicator(lpState,lpConnection,lpSyncing,lpConfirmedAt);
  lpBadge(kind,message,detail);
@@ -1125,15 +1125,15 @@ document.querySelector('header').insertAdjacentHTML('afterend',`
 <style>
 #lpBar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 4%;background:#e6edf5;font-size:13px;overflow-wrap:anywhere}
 #lpBar button{padding:8px 12px}
-#lpSyncStatus{flex:1 1 100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}.syncBadge{display:inline-flex;gap:5px;align-items:center;padding:6px 11px;border-radius:20px;font-size:13px;font-weight:750;max-width:100%;white-space:normal}.sync-ok{background:#d9f7e9;color:#086343}.sync-wait{background:#fff0ce;color:#845200}.sync-error{background:#ffe4e2;color:#9d2620}.sync-local{background:#d7e0eb;color:#394c63}#lpSyncDetail{color:#435770;font-size:12px;min-width:0;overflow-wrap:anywhere}
+#lpSyncStatus{flex:1 1 100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}.syncBadge{display:inline-flex;gap:5px;align-items:center;padding:6px 11px;border-radius:20px;font-size:13px;font-weight:750;max-width:100%;white-space:normal}.sync-ok{background:#d9f7e9;color:#086343}.sync-wait{background:#fff0ce;color:#845200}.sync-error{background:#ffe4e2;color:#9d2620}.sync-local{background:#d7e0eb;color:#394c63}#lpSyncDetail{color:#435770;font-size:12px;min-width:0;overflow-wrap:anywhere}#lpPriceDialog{width:min(780px,94vw);max-height:88dvh;overflow:auto;border:0;border-radius:16px;padding:18px;color:#18283b}#lpPriceRows{display:grid;gap:8px;margin:12px 0}#lpPriceRows label{display:flex;align-items:flex-start;gap:9px;flex-wrap:wrap;border:1px solid #dce5ef;border-radius:10px;padding:12px}#lpPriceRows input{width:20px;height:20px;flex:none}#lpPriceRows small{display:block;color:#53657a;overflow-wrap:anywhere}#lpPriceRows span{flex:1;min-width:0}#lpPriceDialog button{min-height:44px}#lpPriceDialog .line{flex-wrap:wrap}
 #lpLogin{width:min(94vw,410px);border:0;border-radius:16px;padding:24px;color:#182537}
 #lpLogin::backdrop{background:#101f3299}
 #lpLogin form{display:grid;gap:12px}
 #lpLogin p{margin:0;line-height:1.45;font-size:14px}
 @media print{#lpBar{display:none}}
 </style>
-<div id="lpBar"><span id="lpLabel" style="flex:1">Téléphones · Stock local</span><button id="lpConnect" disabled>Connexion cloud</button><button id="lpConflict" hidden>Résoudre le conflit</button><button id="lpExit" hidden>Déconnexion</button><button id="lpLocalImport" hidden>Importer le stock local</button><div id="lpSyncStatus" role="status" aria-live="polite"><span id="lpSyncBadge" class="syncBadge sync-local">● Stock local</span><small id="lpSyncDetail">Non synchronisé avec le Cloud.</small></div></div>
-<dialog id="lpLogin"><form id="lpForm"><strong>Louest Parts Mobile · Cloud</strong>
+<div id="lpBar"><span id="lpLabel" style="flex:1">Téléphones · Stock local</span><button id="lpConnect" disabled>Connexion cloud</button><button id="lpConflict" hidden>Résoudre le conflit</button><button id="lpExit" hidden>Déconnexion</button><button id="lpLocalImport" hidden>Importer le stock local</button><button id="lpPriceCompare" hidden>Comparer les prix locaux</button><div id="lpSyncStatus" role="status" aria-live="polite"><span id="lpSyncBadge" class="syncBadge sync-local">● Stock local</span><small id="lpSyncDetail">Non synchronisé avec le Cloud.</small></div></div>
+<dialog id="lpPriceDialog" aria-labelledby="lpPriceTitle"><div class="line"><h2 id="lpPriceTitle">Comparer les prix locaux et Cloud</h2><button id="lpPriceClose" type="button">Fermer</button></div><p>Choisissez les prix locaux à appliquer. Les stocks, mouvements et anciennes ventes restent inchangés.</p><div class="line"><button id="lpPriceAll" type="button">Tout sélectionner</button><button id="lpPriceNone" type="button">Désélectionner</button></div><div id="lpPriceRows"></div><button class="primary" id="lpPriceApply" type="button">Mettre à jour les prix sélectionnés</button></dialog><dialog id="lpLogin"><form id="lpForm"><strong>Louest Parts Mobile · Cloud</strong>
 <p>Première visite ? Cliquez sur « Créer un compte ». Compte existant ? Cliquez sur « Se connecter ». Les devis restent sur cet appareil. Connexion Internet requise.</p>
 <input type="email" id="lpEmail" aria-label="E-mail" placeholder="E-mail" autocomplete="username" required>
 <input type="password" id="lpPass" aria-label="Mot de passe" autocomplete="current-password" placeholder="Mot de passe" minlength="8" required>
@@ -1148,11 +1148,11 @@ $('lpConnect').onclick=async()=>{
  try{await lpRead();mine=lpState.current.parts;sales=lpState.current.sales;rebuild();renderSalesHistory();lpStatus()}catch(e){alert(e.message||'Actualisation impossible. Les données locales sont conservées.')}finally{busy=false;document.querySelector('main').inert=false}
 }
 // Read the independent local catalogue without switching the active Cloud account.
-async function readLocalCatalogueForCloud(){
- let parts;
+async function readLocalSnapshotForCloud(){
+ let parts,records=[];
  if(window.lpDesktopStorage?.read){
   const native=await window.lpDesktopStorage.read();
-  if(native!=null){if(!Array.isArray(native.parts))throw Error('Stock Windows illisible.');parts=native.parts}
+  if(native!=null){if(!Array.isArray(native.parts))throw Error('Stock Windows illisible.');parts=native.parts;records=native.sales||[]}
  }
  if(parts===undefined){
   const database=await new Promise((resolve,reject)=>{
@@ -1161,16 +1161,18 @@ async function readLocalCatalogueForCloud(){
    req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error('Stock local bloqué.'));
   });
   try{
-   parts=await new Promise((resolve,reject)=>{
-    const tx=database.transaction('local','readonly'),req=tx.objectStore('local').get('parts');
-    tx.oncomplete=()=>resolve(req.result);tx.onabort=()=>reject(tx.error);tx.onerror=()=>reject(tx.error);
-   });
+   const saved=await new Promise((resolve,reject)=>{
+    const tx=database.transaction('local','readonly'),store=tx.objectStore('local'),req=store.get('parts'),sr=store.get('sales');
+    tx.oncomplete=()=>resolve({parts:req.result,sales:sr.result||[]});tx.onabort=()=>reject(tx.error);tx.onerror=()=>reject(tx.error);
+   });parts=saved.parts;records=saved.sales;
   }finally{database.close()}
   if(parts===undefined)parts=JSON.parse(localStorage.getItem('lp.phone.parts')||'[]');
  }
  if(!Array.isArray(parts)||!parts.every(valid)||new Set(parts.map(key)).size!==parts.length)throw Error('Stock local invalide. Exportez une sauvegarde depuis le stock local.');
- return parts;
+ if(!Array.isArray(records)||!records.every(validSale)||new Set(records.map(x=>x.id)).size!==records.length)throw Error('Historique local invalide. Conservez une sauvegarde.');
+ return {parts,sales:records};
 }
+async function readLocalCatalogueForCloud(){return (await readLocalSnapshotForCloud()).parts}
 function planLocalCatalogue(cloud,local){
  const current=new Map(cloud.map(p=>[key(p),p])),missing=[],existing=[],barcodes=new Set(cloud.map(p=>infoOf(p)['Code-barres']?.trim().toLowerCase()).filter(Boolean)),barcodeConflicts=[];
  for(const part of local){const barcode=infoOf(part)['Code-barres']?.trim().toLowerCase();if(current.has(key(part)))existing.push(part);else if(barcode&&barcodes.has(barcode))barcodeConflicts.push(part);else {missing.push(part);if(barcode)barcodes.add(barcode)}}
@@ -1179,25 +1181,72 @@ function planLocalCatalogue(cloud,local){
 $('lpLocalImport').onclick=async()=>{
  if(!lpSession||!ready||busy||lpSyncing||Object.keys(cart).length)return alert('Terminez les opérations en cours avant de transférer le stock.');
  if(lpState?.pending||lpState?.conflict||navigator.onLine===false)return alert('Synchronisez d’abord les opérations Cloud. Aucun transfert effectué.');
- let local,plan;busy=true;
+ let local,plan,localSales,mergedSales,newSales;busy=true;
  try{
   const latest=await lpRead();
   if(lpConnection==='offline'||lpState?.pending||lpState?.conflict)throw Error('Cloud indisponible. Aucun transfert effectué.');
   mine=latest;sales=lpState.current.sales;rebuild();
-  local=await readLocalCatalogueForCloud();plan=planLocalCatalogue(mine,local);
+  const snapshot=await readLocalSnapshotForCloud();local=snapshot.parts;localSales=snapshot.sales;plan=planLocalCatalogue(mine,local);mergedSales=mergeRecords(sales,localSales);newSales=mergedSales.length-sales.length;
  }catch(e){alert(e.message||'Lecture du stock impossible.');return}finally{busy=false}
- if(!local.length)return alert('Aucune référence locale sur cet appareil. Ouvrez le PC d’origine ou importez une sauvegarde.');
- if(!plan.missing.length)return alert('Aucune référence nouvelle à importer. Les références ou codes-barres déjà présents sont conservés.');
- if(!confirm('Importer '+plan.missing.length+' référence(s) manquante(s) depuis ce PC vers '+lpSession.user.email+' ?\n'+plan.existing.length+' référence(s) déjà dans Cloud seront conservées sans modifier leur quantité. '+plan.barcodeConflicts.length+' code(s)-barres en double ignoré(s).\nLe stock local reste intact ; ventes et devis ne sont pas importés par ce bouton.'))return;
- if(await save(plan.parts)){
-  alert(lpState?.pending?'Import enregistré localement. La synchronisation reste à confirmer.':plan.missing.length+' référence(s) importée(s). Contrôlez la confirmation Cloud.');
+ if(!local.length&&!localSales.length)return alert('Aucune donnée locale sur cet appareil. Ouvrez le PC d’origine ou importez une sauvegarde.');
+ if(!plan.missing.length&&!newSales)return alert('Aucune référence ou vente nouvelle à importer. Les données Cloud sont conservées.');
+ if(!confirm('Importer '+plan.missing.length+' référence(s) manquante(s) et '+newSales+' vente(s) historiques depuis ce PC vers '+lpSession.user.email+' ?\n'+plan.existing.length+' référence(s) déjà dans Cloud seront conservées sans modifier leur quantité. '+plan.barcodeConflicts.length+' code(s)-barres en double ignoré(s).\nLe stock local reste intact ; les ventes historiques ne déduisent pas le stock une deuxième fois. Les devis restent sur leur appareil.'))return;
+ if(await save(plan.parts,mergedSales)){
+  alert(lpState?.pending?'Import enregistré localement. La synchronisation reste à confirmer.':plan.missing.length+' référence(s) et '+newSales+' vente(s) importée(s). Contrôlez la confirmation Cloud.');
  }
 }
+function priceDifferences(cloud,local){
+ const indexed=new Map(local.map(p=>[key(p),p]));
+ return cloud.flatMap(p=>{
+  const l=indexed.get(key(p));if(!l||l[2]!==p[2])return [];
+  const sell=l[4],buy=l[5]??p[5];
+  return sell!==p[4]||buy!==p[5]?[{ref:p[1],name:p[0],category:p[2],oldSell:p[4],oldBuy:p[5],sell,buy}]:[];
+ })
+}
+let cloudPrices=[];
+const priceText=v=>v==null?'Non renseigné':money(v);
+function showPriceComparison(rows){
+ cloudPrices=rows;$('lpPriceRows').replaceChildren();
+ rows.forEach((r,i)=>{
+  const label=document.createElement('label'),check=document.createElement('input'),details=document.createElement('span');
+  check.type='checkbox';check.value=String(i);details.innerHTML='<b>'+esc(r.ref)+' · '+esc(r.name)+'</b><small>Achat : '+esc(priceText(r.oldBuy))+' → '+esc(priceText(r.buy))+'</small><small>Vente : '+esc(priceText(r.oldSell))+' → '+esc(priceText(r.sell))+'</small>';
+  label.append(check,details);$('lpPriceRows').append(label)
+ });
+ if(!$('lpPriceDialog').open)$('lpPriceDialog').showModal();
+}
+$('lpPriceClose').onclick=()=>$('lpPriceDialog').close();
+$('lpPriceAll').onclick=()=>{$('lpPriceRows').querySelectorAll('input').forEach(x=>x.checked=true)};
+$('lpPriceNone').onclick=()=>{$('lpPriceRows').querySelectorAll('input').forEach(x=>x.checked=false)};
+$('lpPriceCompare').onclick=async()=>{
+ if(!lpSession||!ready||busy||lpSyncing||Object.keys(cart).length)return alert('Terminez les opérations en cours.');
+ if(lpState?.pending||lpState?.conflict||navigator.onLine===false)return alert('Synchronisez d’abord le Cloud.');
+ let rows;busy=true;
+ try{
+  mine=await lpRead();sales=lpState.current.sales;if(lpConnection==='offline'||lpState.pending||lpState.conflict)throw Error('Cloud indisponible.');
+  rebuild();rows=priceDifferences(mine,await readLocalCatalogueForCloud());
+ }catch(e){alert(e.message||'Comparaison impossible.');return}finally{busy=false}
+ if(!rows.length)return alert('Aucun prix local différent pour les références Cloud.');showPriceComparison(rows)
+};
+$('lpPriceApply').onclick=async()=>{
+ if(busy||lpSyncing||!lpSession||lpState?.pending||lpState?.conflict||navigator.onLine===false)return alert('Synchronisez d’abord le Cloud.');
+ const selected=[...$('lpPriceRows').querySelectorAll('input:checked')].map(x=>cloudPrices[+x.value]);
+ if(!selected.length)return alert('Sélectionnez les prix à modifier.');
+ let next;busy=true;
+ try{
+  mine=await lpRead();sales=lpState.current.sales;if(lpConnection==='offline'||lpState.pending||lpState.conflict)throw Error('Cloud indisponible.');
+  const changes=new Map(selected.map(r=>[norm(r.ref),r]));
+  for(const r of selected){const current=mine.find(p=>key(p)===norm(r.ref));if(!current||current[2]!==r.category||current[4]!==r.oldSell||current[5]!==r.oldBuy)throw Error('Un prix Cloud a changé. Fermez et recommencez la comparaison.')}
+  next=mine.map(p=>{const r=changes.get(key(p));if(!r)return p;const n=[...p];n[4]=r.sell;n[5]=r.buy;return n});
+ }catch(e){alert(e.message);return}finally{busy=false}
+ if(!confirm('Appliquer les prix locaux de '+selected.length+' référence(s) à ce compte Cloud ? Les quantités et anciennes ventes sont conservées.'))return;
+ if(await save(next)){$('lpPriceDialog').close();alert(lpState?.pending?'Prix enregistrés localement, synchronisation en attente.':'Prix mis à jour dans Cloud.')}
+};
 async function offerLocalCatalogueTransfer(){
  if(!lpSession||!ready||busy||lpSyncing||lpConnection==='offline'||!lpState?.revision||lpState.pending||lpState.conflict)return;
  try{
-  const local=await readLocalCatalogueForCloud(),plan=planLocalCatalogue(mine,local);
-  if(plan.missing.length)await $('lpLocalImport').onclick();
+  const snap=await readLocalSnapshotForCloud(),local=snap.parts,plan=planLocalCatalogue(mine,local);
+  if(plan.missing.length||mergeRecords(sales,snap.sales).length>sales.length)await $('lpLocalImport').onclick();
+  if(!lpState?.pending&&!lpState?.conflict){const diffs=priceDifferences(mine,local);if(diffs.length)showPriceComparison(diffs)}
  }catch(e){console.warn('Vérification du stock local différée',e.message)}
 }
 $('lpExit').onclick=async()=>{

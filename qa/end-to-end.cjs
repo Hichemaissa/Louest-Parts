@@ -96,10 +96,13 @@ const qty=(s,ref)=>s.parts.find(p=>p[1]===ref)?.[6];
   await A.c.setOffline(false);await A.p.waitForFunction(()=>lpState?.conflict,{},{timeout:25000});await A.p.locator('#lpSyncBadge.sync-error').waitFor();
   assert.equal(state.get(0).sales.length,2);assert((await snapshot(A.p)).pending);assert.equal((await snapshot(C.p)).sales.length,0);
   const D=await context(true);
-  await add(D.p,{ref:'LOCAL-NEW-QA',qty:4});await add(D.p,{ref:'CLOUD-QA-1',qty:9});
+  await add(D.p,{ref:'LOCAL-NEW-QA',qty:4});await add(D.p,{ref:'CLOUD-QA-1',qty:9,price:4200,buy:2100});await select(D.p,'LOCAL-NEW-QA');await checkout(D.p);
   await login(D.p,0);await D.p.waitForFunction(()=>mine.some(p=>p[1]==='LOCAL-NEW-QA')&&!lpState.pending);assert(D.p.messages.some(x=>x.includes('Importer 1 référence(s) manquante(s)')),'Automatic transfer offer');
-  assert.equal(qty(await snapshot(D.p),'LOCAL-NEW-QA'),4);assert.equal(qty(await snapshot(D.p),'CLOUD-QA-1'),0);assert.equal(state.get(0).sales.length,2);
-  await D.p.locator('#lpLocalImport').click();await D.p.waitForFunction(()=>!busy);assert.equal(state.get(0).parts.length,2);
+  assert.equal(qty(await snapshot(D.p),'LOCAL-NEW-QA'),3);assert.equal(qty(await snapshot(D.p),'CLOUD-QA-1'),0);assert.equal(state.get(0).sales.length,3);
+  await D.p.locator('#lpPriceDialog').waitFor({state:'visible'});await D.p.locator('#lpPriceRows input').first().check();await D.p.locator('#lpPriceApply').click();await D.p.waitForFunction(()=>mine.find(p=>p[1]==='CLOUD-QA-1')?.[4]===4200&&!lpState.pending);
+  const priced=state.get(0).parts.find(p=>p[1]==='CLOUD-QA-1');assert.equal(priced[4],4200);assert.equal(priced[5],2100);assert.equal(priced[6],0);assert.equal(state.get(0).sales.length,3);
+  console.log('PASS local historic sales and selected price transfer with cloud stock unchanged');
+  await D.p.locator('#lpLocalImport').click();await D.p.waitForFunction(()=>!busy);assert.equal(state.get(0).parts.length,2);assert.equal(state.get(0).sales.length,3);
   console.log('PASS local-to-existing-cloud transfer, no duplicate references or stock overwrite');
   for(const x of [A,B,C,D]){assert.equal(x.p.errors.length,0,x.p.errors.join(';'));await x.c.close()}
   console.log('PASS conflicting offline sale retained without overwriting cloud or overselling');
