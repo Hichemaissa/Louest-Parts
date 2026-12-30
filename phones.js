@@ -405,6 +405,16 @@ document.body.insertAdjacentHTML('beforeend',`
 <div class=line><h2 id=direction></h2><button type=button class=end onclick="$('movement').close()">✕</button></div>
 <p id=balance></p>
 <label>Quantité<input id=units type=number min=1 step=1 required></label>
+<div id="purchaseFields" hidden>
+<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px">
+${numberField('entryBuy','Prix d’achat unitaire (DA) *')}
+${numberField('entrySell','Prix de vente unitaire (DA) *')}
+</div>
+<small>Ces prix remplacent ceux de la fiche pour tout le stock de cette référence. Les ventes passées restent inchangées.</small>
+<div style="background:#eef7f5;color:#13584d;border-radius:12px;padding:12px;margin:12px 0;overflow-wrap:anywhere" aria-live="polite">
+Total d’achat · <b id="entryTotal"></b><br>
+Marge brute prévisionnelle du lot · <b id="entryMargin"></b>
+</div></div>
 <label>Motif (facultatif)<input id=reason maxlength=120 placeholder="Achat, vente, retour…"></label>
 <button class="wide primary">Valider le mouvement</button>
 <h3>Historique de la pièce</h3><div id=journal></div></form></dialog>`)
@@ -442,14 +452,39 @@ function applyMovement(parts,ref,delta,note,now){
  if(!validStock(p))throw Error('La quantité ou le journal de stock existant est invalide.');
  const next=parts.slice();next[i]=p;return {next,balance,ref:old[1]};
 }
+let movementSnapshot
+function purchaseValues(){
+ const read=(id,min)=>{
+  const input=$(id),value=Number(input.value)
+  return input.value.trim()!==''&&Number.isSafeInteger(value)&&value>=min&&value<=Number(input.max)?value:null
+ }
+ const qty=read('units',1),buy=read('entryBuy',0),sell=read('entrySell',0)
+ const total=qty==null||buy==null?null:BigInt(qty)*BigInt(buy)
+ const margin=total==null||sell==null?null:BigInt(qty)*BigInt(sell)-total
+ return {qty,buy,sell,total,margin}
+}
+function previewPurchase(){
+ if(sign!==1)return
+ const {total,margin}=purchaseValues()
+ $('entryTotal').textContent=total==null?'—':money(total)
+ $('entryMargin').textContent=margin==null?'—':money(margin)
+ $('entryMargin').style.color=margin<0?'#ad3021':'inherit'
+}
+for(const id of ['units','entryBuy','entrySell'])$(id).addEventListener('input',previewPurchase)
 function moveStock(i,d){
  const item=data[i];if(!ready||!item)return alert('Stock indisponible.');
  moving=key(item);sign=d;
  let n;try{n=stockQuantity(item)}catch(e){return alert(e.message)}
- $('direction').textContent=d>0?'Entrée en stock':'Sortie de stock'
+ $('direction').textContent=d>0?'Entrée en stock · Achat':'Sortie de stock'
  $('balance').textContent=item[1]+' · '+item[0]+' · Disponible : '+n
  $('units').max=d>0?999999999-n:n
  $('units').value=1;$('reason').value=''
+ movementSnapshot=JSON.stringify(item)
+ $('purchaseFields').hidden=d!==1
+ $('entryBuy').disabled=$('entrySell').disabled=d!==1
+ $('entryBuy').value=d===1?(item[5]??''):''
+ $('entrySell').value=d===1?(item[4]??''):''
+ previewPurchase()
  $('journal').innerHTML=[...(Array.isArray(item[8])?item[8]:[])].reverse().map(([date,delta,note])=>'<div>'+new Date(date).toLocaleString('fr-FR')+' · <b>'+(delta>0?'+':'')+delta+'</b> '+esc(note)+'</div>').join('')||'Aucun mouvement.'
  $('movement').showModal()
 }
@@ -461,11 +496,23 @@ $('moveForm').onsubmit=async e=>{
  const btn=$('moveForm').querySelector('button.primary');btn.disabled=true;
  try{
   if(!ready)throw Error('Stockage indisponible.');
+  const ref=moving,snapshot=movementSnapshot,delta=sign*Number($('units').value)
+  const purchase=sign===1?purchaseValues():null
+  let note=$('reason').value.trim()||(delta>0?'Entrée stock':'Sortie stock')
+  if(purchase){
+   const {buy,sell,total,margin}=purchase
+   if(margin==null)throw Error('Vérifiez la quantité et les deux prix unitaires.')
+   note+=' · Achat/u '+money(buy)+' · Vente/u '+money(sell)+' · Total achat '+money(total)+' · Marge prévue '+money(margin)
+  }
   const latest=await storage();
   if(!Array.isArray(latest))throw Error('Stockage indisponible.');
   if(JSON.stringify(latest)!==JSON.stringify(mine)){mine=latest;rebuild()}
-  const delta=sign*Number($('units').value);
-  const result=applyMovement(mine,moving,delta,$('reason').value.trim()||(delta>0?'Entrée stock':'Sortie stock'),Date.now());
+  if(JSON.stringify(mine.find(p=>key(p)===ref))!==snapshot)throw Error('Fiche modifiée. Fermez puis rouvrez le mouvement pour vérifier les prix et le stock.')
+  const result=applyMovement(mine,ref,delta,note,Date.now())
+  if(purchase){
+   const part=result.next.find(p=>key(p)===ref)
+   part[5]=purchase.buy;part[4]=purchase.sell
+  }
   if(await save(result.next)){
    $('feedback').textContent='Mouvement enregistré : '+result.ref+' — Disponible : '+result.balance;
    alert('Mouvement enregistré : '+result.ref+' — Disponible : '+result.balance);
@@ -600,14 +647,37 @@ function makeSale(parts,basket,name,labor,discount,now,id){
 function salesStats(day){const rows=sales.filter(s=>s.day===day);
  return {count:rows.length,total:rows.reduce((v,s)=>v+s.total,0),units:rows.reduce((v,s)=>v+s.rows.reduce((a,r)=>a+r.qty,0),0),gross:rows.every(s=>s.purchase!==null)?rows.reduce((v,s)=>v+s.subtotal-s.discount-s.purchase,0):null};
 }
+function marginPeriods(records,today){
+ return [['Aujourd’hui',today],['Ce mois',today.slice(0,7)+'-01'],['Cette année',today.slice(0,4)+'-01-01']].map(([label,from])=>{
+  let gross=0,net=0,missing=0
+  for(const sale of records){
+   if(sale.day<from||sale.day>today)continue
+   const amount=grossSale(sale)
+   if(amount===null)missing++
+   else gross+=amount
+   net+=sale.subtotal-sale.discount
+  }
+  return {label,from,gross:missing?null:gross,missing,rate:!missing&&net>0?100*gross/net:null}
+ })
+}
+function showMarginPeriod(from){
+ openView('history')
+ $('salesSearch').value=''
+ setSalesPeriod(from,dayKey(Date.now()))
+}
 function renderSalesSummary(){
- const box=$('saleOverview');if(!box)return;const s=salesStats(dayKey(Date.now()));
- box.innerHTML='<strong>Ventes du jour</strong><div class="saleNumbers"><span>Chiffre d’affaires <b>'+money(s.total)+'</b></span><span>Ventes <b>'+s.count+'</b></span><span>Pièces vendues <b>'+s.units+'</b></span><span>Marge brute pièces (hors main-d’œuvre) <b>'+(s.gross===null?'Prix d’achat à compléter':money(s.gross))+'</b></span></div>';
+ const box=$('saleOverview');if(!box)return;const today=dayKey(Date.now()),s=salesStats(today);
+ box.innerHTML='<strong>Ventes du jour</strong><div class="saleNumbers"><span>Chiffre d’affaires <b>'+money(s.total)+'</b></span><span>Ventes <b>'+s.count+'</b></span><span>Pièces vendues <b>'+s.units+'</b></span></div>';
+ const cards=marginPeriods(sales,today).map(({label,from,gross,missing,rate})=>{
+  const caption=missing?missing+' vente(s) sans coût':rate===null?'—':rate.toLocaleString('fr-FR',{maximumFractionDigits:2})+' %'
+  return '<button type="button" onclick="showMarginPeriod(\''+from+'\')" style="min-width:0;text-align:left;background:#f1f6fa;color:#223a50;padding:12px;overflow-wrap:anywhere">'+label+'<b style="color:'+(missing?'#905800':gross<0?'#ad3021':'#086556')+'">'+(missing?'Incomplète':money(gross))+'</b><small>'+caption+'</small></button>'
+ }).join('')
+ box.insertAdjacentHTML('beforeend','<strong>Marge brute sur les pièces</strong><div class="saleNumbers">'+cards+'</div><small>Après remises, hors main-d’œuvre et frais. Pourcentage sur les ventes nettes de pièces. Cliquez pour voir les ventes.</small>')
 }
 $('overview').insertAdjacentHTML('afterend',`<section id="salesPanel"><div id="saleOverview"></div><button id="salesHistory">Historique des ventes</button></section>
 <dialog id="salesDialog"><div class="salesTitle"><div><small>LOUEST PARTS · TÉLÉPHONIE</small><h2>Historique des ventes</h2><p>Consultez vos transactions et les résultats de la période.</p></div><button class="end" onclick="$('salesDialog').close()">Fermer ✕</button></div>
 <div class="salesFilters"><label>Rechercher<input type="search" id="salesSearch" placeholder="Client, référence, pièce, n° de vente"></label><label>Du<input type="date" id="salesFrom"></label><label>Au<input type="date" id="salesTo"></label></div>
-<div class="salesActions"><button id="todaySales">Aujourd’hui</button><button id="monthSales">Ce mois</button><button id="allSales">Toutes les dates</button><button id="exportSales" class="primary end">Exporter CSV</button></div>
+<div class="salesActions"><button id="todaySales">Aujourd’hui</button><button id="monthSales">Ce mois</button><button id="yearSales">Cette année</button><button id="allSales">Toutes les dates</button><button id="exportSales" class="primary end">Exporter CSV</button></div>
 <div id="salesKPIs" class="salesKPIs"></div>
 <div class="salesTableWrap"><table class="salesTable"><thead><tr><th>Vente</th><th>Date / heure</th><th>Client</th><th>Pièces</th><th>Total (DA)</th><th>Marge pièces (DA)</th><th></th></tr></thead><tbody id="salesRows"></tbody></table></div><p id="salesTotal" role="status"></p></dialog>
 <style>
@@ -639,6 +709,7 @@ $('salesHistory').onclick=()=>openView('history');
 $('salesSearch').oninput=renderSalesHistory;$('salesFrom').onchange=$('salesTo').onchange=renderSalesHistory;
 $('todaySales').onclick=()=>setSalesPeriod(dayKey(Date.now()),dayKey(Date.now()));
 $('monthSales').onclick=()=>setSalesPeriod(dayKey(Date.now()).slice(0,7)+'-01',dayKey(Date.now()));
+$('yearSales').onclick=()=>setSalesPeriod(dayKey(Date.now()).slice(0,4)+'-01-01',dayKey(Date.now()));
 $('allSales').onclick=()=>setSalesPeriod('','');
 $('exportSales').onclick=()=>{
  const cell=x=>{let s=String(x??'');if(typeof x==='string'&&/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'};
@@ -716,7 +787,7 @@ let historyStarted=false;
 function openView(view){
  if(!['dashboard','stock','sale','history'].includes(view))view='dashboard';
  document.body.dataset.view=view;
- if(ready)lpDashboard();
+ if(ready){if(view==='dashboard')renderSalesSummary();lpDashboard();}
  document.querySelectorAll('.workspaceNav button').forEach(b=>{if(b.dataset.view===view)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
  catalogTitle.textContent=view==='sale'?'Nouvelle vente / Devis':'Gestion du stock';
  catalogIntro.textContent=view==='sale'?'Recherchez une pièce, ajoutez-la au devis, puis confirmez la vente.':'Gérez les pièces, leur compatibilité et les quantités disponibles.';
