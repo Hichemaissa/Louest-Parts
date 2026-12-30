@@ -1,6 +1,7 @@
 const {app,BrowserWindow,ipcMain,safeStorage,session}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),{execFileSync}=require('node:child_process'),{fileURLToPath}=require('node:url'),{performance}=require('node:perf_hooks');
-const {createLicense,TRIAL_MS}=require('./license.cjs');
+const {createLicense,TRIAL_MS,PRODUCT,redemptionWindow}=require('./license.cjs');
+const testKeys=process.argv.includes('--lp-trial-smoke')?crypto.generateKeyPairSync('ec',{namedCurve:'prime256v1'}):null;
 const smoke=process.argv.includes('--lp-trial-smoke');
 const testDir=smoke?fs.mkdtempSync(path.join(os.tmpdir(),'lp-trial-test-')):null;
 const appData=app.getPath('appData'),localData=process.env.LOCALAPPDATA||path.join(app.getPath('home'),'AppData','Local');
@@ -38,18 +39,20 @@ function register(){
 async function ready(){for(let i=0;i<60;i++){if(await win.webContents.executeJavaScript('typeof ready!=="undefined" && ready',true).catch(()=>false))return;await new Promise(r=>setTimeout(r,250))}throw Error('UI startup failed')}
 async function smokeTest(){
  await ready();
+ if(lic.status().active)throw Error('New installation not locked');
+ const issuedAt=now(),durationMs=10*60*1000,payload=Buffer.from(JSON.stringify({v:1,product:PRODUCT,device:deviceCode(),type:'timed',issuedAt,durationMs,redeemBefore:issuedAt+redemptionWindow(durationMs)}));const token='LP1.'+payload.toString('base64url')+'.'+crypto.sign('sha256',payload,{key:testKeys.privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url');lic.activate(token);
  await win.webContents.executeJavaScript(`(async()=>{if(!(await trialBridge.status()).active)throw Error('Trial inactive');const row=['Écran test','LP-TRIAL-QA',1,'Test A36',3200,1200,2,1,[[Date.now(),2,'QA']],null];if(!await save([row]))throw Error('Save failed');const sale=makeSale(mine,{0:1},'QA',0,0,Date.now(),'SALE-QA');if(!await save(sale.next,sale.sale))throw Error('Sale failed');quoteWrite([{id:'D-QA',date:'30/12/2026',name:'QA',rows:[['Écran test','LP-TRIAL-QA',1,3200]],sub:'3200 DA',total:'3200 DA',labor:'0',discount:'0'}]);})()`,true);
- const before=lic.status(true);if(before.remaining>TRIAL_MS||before.remaining<TRIAL_MS-60000)throw Error('Incorrect duration');
+ const before=lic.status(true);if(before.remaining>600000||before.remaining<540000)throw Error('Incorrect duration');
  await win.loadFile(page);await ready();
  if(read().parts[0][6]!==1||read().sales.length!==1||read().quotes.length!==1)throw Error('Persistence failed');
  if(lic.status().expiresAt!==before.expiresAt)throw Error('Trial reset on reload');
- offset=TRIAL_MS+1000;const end=lic.status(true);if(end.active)throw Error('Trial still active');
+ offset=600000+1000;const end=lic.status(true);if(end.active)throw Error('Trial still active');
  const locked=await win.webContents.executeJavaScript(`(async()=>{let blocked=false;try{await trialBridge.commit(mine,[],null)}catch{blocked=true}let quoteBlocked=false;try{quoteWrite([])}catch{quoteBlocked=true}return blocked&&quoteBlocked&&(await trialBridge.read()).parts.length===1&&quoteRead().length===1})()`,true);
  if(!locked)throw Error('Trial expiry did not block writes or preserve data');
- console.log('TRIAL WINDOWS SMOKE PASSED: 30 minute deadline, restart, protected stock and quotes, expiry gates and preserved data');app.exit(0);
+ console.log('TRIAL WINDOWS SMOKE PASSED: initially locked, 10 minute activation, restart, protected stock and quotes, expiry gates and preserved data');app.exit(0);
 }
 if(!app.requestSingleInstanceLock()){app.quit()}else app.whenReady().then(async()=>{
- const device=deviceCode();lic=createLicense({device,readAll:()=>markerPaths.map(readEnc),writeAll:v=>markerPaths.forEach(f=>writeEnc(f,v)),now,monotonic:()=>performance.now()});
+ const device=deviceCode();lic=createLicense({device,readAll:()=>markerPaths.map(readEnc),writeAll:v=>markerPaths.forEach(f=>writeEnc(f,v)),now,monotonic:()=>performance.now(),...(testKeys?{publicKey:testKeys.publicKey}:{})});
  register();session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_details,cb)=>cb({cancel:true}));
  win=new BrowserWindow({width:1280,height:850,show:!smoke,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,devTools:false,preload:path.join(__dirname,'preload.cjs')}});
  win.webContents.setWindowOpenHandler(()=>({action:'deny'}));win.webContents.on('will-navigate',(e,url)=>{try{if(path.resolve(fileURLToPath(url))===page)return}catch{}e.preventDefault()});

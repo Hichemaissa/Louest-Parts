@@ -1,0 +1,56 @@
+name: Build Louest Parts Local Android
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'trial/android/**'
+      - 'trial/license.cjs'
+      - 'trial/prepare.cjs'
+      - '.github/workflows/local-android.yml'
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test shared license rules
+        run: node trial/license.test.cjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Prepare local Android app and native licence bridge
+        run: |
+          mkdir -p mobile/www
+          cp index.html phones.js lp-192.png mobile/www/
+          node trial/android/prepare.cjs mobile/www/phones.js
+          cd mobile
+          npm init -y
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap init "Louest Parts Local" com.louest.parts.local --web-dir www
+          node -e 'const fs=require("fs");let c=JSON.parse(fs.readFileSync("capacitor.config.json","utf8"));c.android={...(c.android||{}),adjustMarginsForEdgeToEdge:"auto",backgroundColor:"#101f32",webContentsDebuggingEnabled:false};fs.writeFileSync("capacitor.config.json",JSON.stringify(c,null,2))'
+          npx cap add android
+          mkdir -p android/app/src/main/java/com/louest/parts/local
+          cp ../trial/android/LocalLicensePlugin.java ../trial/android/MainActivity.java android/app/src/main/java/com/louest/parts/local/
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android/app/src/main/AndroidManifest.xml")
+          s=p.read_text().replace('android:allowBackup="true"','android:allowBackup="false"')
+          p.write_text(s)
+          PY
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Louest-Parts-Local-Licensed-Android
+          path: mobile/android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

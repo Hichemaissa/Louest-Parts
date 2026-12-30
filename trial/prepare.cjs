@@ -16,7 +16,7 @@ const q=src.indexOf('function quoteRead(){'),qend=src.indexOf('function importPl
 src=src.slice(0,q)+`function quoteRead(){const result=trialBridge.quotesRead();if(!result.ok)throw Error(result.error);if(!Array.isArray(result.quotes)||!result.quotes.every(validQuote))throw Error('Devis locaux invalides.');return result.quotes}
 function quoteWrite(rows){if(!Array.isArray(rows)||!rows.every(validQuote))throw Error('Devis invalides');const result=trialBridge.quotesWrite(rows);if(!result.ok)throw Error(result.error)}
 `+src.slice(qend);
-patch("if(busy)return\n if(!ready)return alert('Stockage indisponible.')","if(busy)return\n if(!(await trialBridge.status()).active){await trialUpdate();return alert('Licence expirée. Activez une licence pour modifier les données.')}\n if(!ready)return alert('Stockage indisponible.')");
+patch("if(busy)return\n if(!ready)return alert('Stockage indisponible.')","if(busy)return\n if(!(await trialBridge.status()).active){await trialUpdate();return alert('Activation requise. Activez une licence pour modifier les données.')}\n if(!ready)return alert('Stockage indisponible.')");
 patch("lpBoot().finally(()=>$('lpConnect').disabled=false)",`
 function trialFormat(ms){
  if(ms==null)return 'Sans expiration';
@@ -26,8 +26,8 @@ function trialFormat(ms){
 }
 async function trialUpdate(){
  try{trialState=await trialBridge.status()}catch{trialState={active:false,kind:'locked',remaining:0,reason:'Licence indisponible',device:'—'}}
- const state=trialState,label=state.kind==='permanent'?'Licence permanente':state.kind==='annual'?'Licence annuelle':state.kind==='evaluation'?'Évaluation · 30 jours':'Essai local · 30 minutes';
- $('trialStatus').textContent=state.active?label+' · '+trialFormat(state.remaining):'Licence expirée ou verrouillée · Données conservées';
+ const state=trialState,label=state.kind==='permanent'?'Licence permanente':state.kind==='annual'?'Licence annuelle':state.kind==='evaluation'?'Évaluation · 30 jours':state.kind==='timed'?'Licence temporaire':'Activation requise';
+ $('trialStatus').textContent=state.active?label+' · '+trialFormat(state.remaining):'Activation requise · Données conservées';
  $('trialStatus').style.color=state.active?'#ffffff':'#ffe1cc';$('trialDevice').value=state.device||'—';$('trialReason').textContent=state.reason||'Entrez votre code de licence Louest Tech.';
  document.body.classList.toggle('trial-expired',!state.active);
  if(!state.active&&!trialNotified){trialNotified=true;document.querySelectorAll('dialog[open]').forEach(d=>{if(d.id!=='trialDialog')d.close()});if(!$('trialDialog').open)$('trialDialog').showModal()}
@@ -35,7 +35,7 @@ async function trialUpdate(){
 }
 function trialSetup(){
  document.querySelector('header').insertAdjacentHTML('afterend',\`<section id="trialBanner"><div><small>LOUEST PARTS · ÉDITION LOCALE</small><strong id="trialStatus">Vérification de la licence…</strong></div><button id="trialOpen">Activer une licence</button></section>
- <dialog id="trialDialog"><div class="line"><h2>Licence Louest Parts</h2><button id="trialClose" type="button" class="end">Fermer</button></div><p id="trialReason"></p><label>Code de votre ordinateur<input id="trialDevice" readonly></label><button id="trialCopy" type="button" class="wide">Copier le code ordinateur</button><p>Envoyez le code ordinateur à Louest Tech pour obtenir une licence d’évaluation, annuelle ou permanente.</p><label>Code de licence<textarea id="trialToken" rows="5" placeholder="LP1.…"></textarea></label><button id="trialActivate" class="wide primary" type="button">Activer hors ligne</button><p id="trialMessage" role="status"></p><small>Vos données restent disponibles en lecture et sauvegarde après expiration.</small></dialog><style>
+ <dialog id="trialDialog"><div class="line"><h2>Licence Louest Parts</h2><button id="trialClose" type="button" class="end">Fermer</button></div><p id="trialReason"></p><label>Code de votre ordinateur<input id="trialDevice" readonly></label><button id="trialCopy" type="button" class="wide">Copier le code ordinateur</button><p>Envoyez le code ordinateur à Louest Tech pour obtenir une licence temporaire, annuelle ou permanente.</p><label>Code de licence<textarea id="trialToken" rows="5" placeholder="LP1.…"></textarea></label><button id="trialActivate" class="wide primary" type="button">Activer hors ligne</button><p id="trialMessage" role="status"></p><small>Vos données restent disponibles en lecture et sauvegarde après expiration.</small></dialog><style>
  #lpBar{display:none!important}#trialBanner{background:#173650;color:white;padding:12px 4%;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}#trialBanner small{color:#d5dfeb;font-size:11px;display:block}#trialStatus{font-size:16px;letter-spacing:0;display:block;margin-top:4px}#trialOpen{background:#ff7932;border:0;color:#142033;min-height:42px}#trialDialog{width:min(94vw,520px);max-height:90dvh;overflow:auto}#trialDialog textarea{width:100%;resize:vertical;font:14px monospace;padding:10px}#trialDialog p{line-height:1.45}#trialMessage{color:#b43d00;font-weight:bold}
  .trial-expired #checkout,.trial-expired #archive,.trial-expired #remove,.trial-expired #entryFromEditor,.trial-expired #initialiseStock,.trial-expired #editor button.primary,.trial-expired #moveForm button.primary,.trial-expired #initialiseForm button.primary,.trial-expired #results .stockActions button,.trial-expired header nav button.primary,.trial-expired #results .edit,.trial-expired #file{pointer-events:none;opacity:.5}
  @media print{#trialBanner,#trialDialog{display:none!important}}
