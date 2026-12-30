@@ -1523,6 +1523,39 @@ async function supplierText(api,bytes){
   return lines.join('\n')
  }finally{await task.destroy()}
 }
+function tariffModel(text){
+ return text.match(/\b(?:Galaxy\s+)?(?:[ASMF]\d{2,3}|Note\s*\d+|iPhone\s*\d+)(?:\s*(?:Pro Max|Pro\s*\+|Ultra|Plus|Pro|FE|Mini|Max))?(?:\s*[45]G)?(?![A-Za-z0-9])/i)?.[0]?.trim()||''
+}
+// Parse trailing numeric columns without treating separated thousands as separate prices.
+function tariffAmounts(line,count){
+ const money=/^(?:\d{1,3}(?:[ .]\d{3})+|\d+)(?:[,.]00)?\s*(?:DA|DZD|دج)?$/i
+ const parseMoney=v=>Number(v.replace(/\s*(DA|DZD|دج)$/i,'').trim().replace(/[,.]00$/,'').replace(/[ .]/g,''))
+ const candidates=[]
+ function scan(text,remaining,values){
+  if(!remaining){if(text.trim())candidates.push({name:text.trim(),values});return}
+  const floor=Math.max(0,text.length-80)
+  for(const m of text.matchAll(/[\s;|]+/g)){
+   if(m.index<floor||m.index===0)continue
+   const value=text.slice(m.index+m[0].length).trim(),isQty=count===3&&remaining===1
+   if(!(isQty?/^\d+$/:money).test(value))continue
+   const n=isQty?Number(value):parseMoney(value)
+   if(!Number.isSafeInteger(n)||n<0||n>999999999)continue
+   scan(text.slice(0,m.index).trim(),remaining-1,[n,...values])
+  }
+ }
+ scan(line,count,[])
+ const withoutRef=s=>s.replace(/^(?:Ref[.: ]+)?([A-Z0-9]+[-_/][A-Z0-9_/-]+|GH\d{7}[A-Z]|\d{4,})\s/i,"")
+ const fullModel=tariffModel(withoutRef(line))
+ const viable=candidates.filter(c=>{
+  if(fullModel&&tariffModel(withoutRef(c.name)).toLowerCase()!==fullModel.toLowerCase())return false
+  // Any extra bare numeric tail is ambiguous unless it belongs to the actual model.
+  return !/\s\d+\s*$/.test(c.name)||Boolean(fullModel&&c.name.toLowerCase().endsWith(fullModel.toLowerCase()))
+ })
+ const unique=[...new Map(viable.map(c=>[JSON.stringify(c),c])).values()]
+ if(unique.length===1)return unique[0]
+ if(unique.length>1)return null
+ return null
+}
 function tariffRows(text){
  const rules=[[14,/vitre arriere|cache dos/],[7,/vitre tactile/],[11,/nappe|flex/],[2,/connecteur|carte de charge|port usb/],[3,/batter|بطارية/],[4,/chargeur|شاحن/],[5,/camera|selfie|كاميرا/],[8,/carte mere/],[9,/haut.parleur|speaker/],[10,/microphone/],[13,/coque|كوك/],[1,/ecran|afficheur|display|screen|oled|lcd|شاشة/],[12,/chassis/],[15,/cable|accessoire/]]
  let context=0,make="",dual=false,quantities=false
@@ -1541,17 +1574,18 @@ function tariffRows(text){
    context=rules.find(([,re])=>re.test(label))?.[0]||context
    continue
   }
-  const trio=quantities&&line.match(/^(.+?)\s+(\d+)\s+(\d+)\s+(\d+)$/)
-  const pair=trio?[line,trio[1],trio[3],trio[4]]:dual&&!quantities&&line.match(/^(.+?)\s+(\d+)(?:\s*DA)?\s+(\d+)(?:\s*DA)?$/i)
-  const match=pair||line.match(/^(.+?)[\s;|]+(\d{1,3}(?:[ .]\d{3})+|\d+)(?:[,.]00)?\s*(DA|DZD|دج)?$/i)
-  if(!match||/^(?:total|sous.total|page|tva|remise)\b/i.test(line))continue
-  const name=match[1].trim(),plain=name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+  if(/^(?:total|sous.total|page|tva|remise)\b/i.test(line))continue
+  const parsed=tariffAmounts(line,quantities?3:dual?2:1)
+  // If a row is unclear, leave all numeric fields for explicit manual verification.
+  const fallback=line.match(/^(.+?)[\s;|]+(\d{1,3}(?:[ .]\d{3})+|\d+)(?:[,.]00)?\s*(DA|DZD|دج)?$/i)
+  if(!parsed&&!fallback)continue
+  const name=(parsed?.name||fallback[1]).trim(),plain=name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
   const family=rules.find(([,re])=>re.test(plain))?.[0]||context
   const brand=name.match(/\b(Samsung|Oppo|Apple|Huawei|Xiaomi|Redmi|Realme|Honor|Infinix|Vivo|Tecno|Motorola|Nokia)\b/i)?.[0]||make
   const ref=name.match(/^(?:Ref[.: ]+)?([A-Z0-9]+[-_/][A-Z0-9_/-]+|GH\d{7}[A-Z]|\d{4,})\s/i)?.[1]||''
-  const model=(ref?name.slice(name.indexOf(ref)+ref.length):name).match(/\b(?:Galaxy\s+)?(?:[ASMF]\d{2,3}|Note\s*\d+|iPhone\s*\d+)(?:\s*(?:Ultra|Plus|Pro Max|Pro|FE|[45]G))?\b/i)?.[0]||''
-  const ambiguous=!dual&&/\s\d{2,}\s*(?:DA|DZD|دج)?$/i.test(name)
-  rows.push({line,qty:trio?Number(trio[2]):0,name,ref,sell:pair?Number(pair[3]):"",brand,model:model?[brand,model].filter(Boolean).join(' '):'',family,buy:ambiguous||dual&&!pair?"":Number(match[2].replace(/[ .]/g,''))})
+  const model=tariffModel(ref?name.slice(name.indexOf(ref)+ref.length):name)
+  const values=parsed?.values
+  rows.push({line,qty:quantities?(values?values[0]:""):0,name,ref,sell:values&&dual?values.at(-1):"",brand,model:model?[brand,model].filter(Boolean).join(' '):'',family,buy:values?values[quantities?1:0]:""})
  }
  return rows
 }

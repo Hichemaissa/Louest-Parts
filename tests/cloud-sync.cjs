@@ -34,3 +34,5 @@ return (async()=>{
  console.log('CLOUD SYNC TEST PASSED: offline durable sale, retry after lost acknowledgement, disjoint merge, conflict protection, backup restore, duplicate prevention, account separation');
 })()`);
 run(assert,structuredClone,require('node:crypto').webcrypto).catch(e=>{console.error(e);process.exitCode=1});
+
+require('./pdf-pricing.cjs');
