@@ -181,6 +181,7 @@ $('editor').innerHTML=`
 <label>Famille<select id=category></select></label>
 <label>Marque (facultatif)<input id=spec0 list=brands maxlength=100 placeholder="Ex. Samsung"></label></div>
 <datalist id=brands></datalist>
+<div id="cameraFields" class="dzgrid" style="display:none;background:#eef5fc;padding:12px;border-radius:12px;margin:10px 0"></div>
 <label>Référence unique *<div class=line><input id=code maxlength=55 required placeholder="Ex. BAT-A36"><button id=makeRef type=button>Auto</button></div></label>
 <small id=refHint>Utilisez la référence de la pièce ou générez un code interne.</small>
 <div id="phoneWarning" role="alert" hidden style="color:#922b14;background:#fff2e7;padding:10px;border-radius:8px"></div><button type="button" id="applyPhoneRef" hidden style="width:100%;color:#06594c;background:#def6ed;white-space:normal;margin:6px 0"></button><label>Désignation (nom de la pièce) *<input required id=part maxlength=90 placeholder="Proposée automatiquement, modifiable"></label>
@@ -478,11 +479,25 @@ let draft={},visibleFields=[],confirmedModels=new Set()
 function drawSpecs(){
  visibleFields.forEach((f,i)=>draft[titleOf(f)]=$('spec'+i).value)
  visibleFields=schema(selectedType())
+ const camera=selectedType()===5
+ const top=[]
+ $('cameraFields').innerHTML=''
+ $('cameraFields').style.display=camera?'grid':'none'
+ $('cameraFields').oninput=()=>suggestTitle()
  $('specs').innerHTML=visibleFields.map((f,i)=>{
  if(!i)return ''
  const [name,...choices]=f.split('|')
+ if(camera&&name==='Position'){
+ top.push('<label>Position de la caméra<select id=spec'+i+'><option value="">Choisir la position</option><option value="Arrière">Arrière · خلفية</option><option value="Avant">Avant / Selfie · أمامية</option></select></label>')
+ return ''
+ }
+ if(camera&&name==='Résolution (MP)'){
+ top.push('<label>Résolution (MP)<input id=spec'+i+' maxlength=100 placeholder="Ex. 50" inputmode="decimal"></label>')
+ return ''
+ }
  return '<label>'+name+(choices.length?'<select id=spec'+i+'><option value="">—</option>'+choices.map(v=>'<option>'+v+'</option>').join('')+'</select>':'<input id=spec'+i+' maxlength=100 '+(i===1?'placeholder="Si différente du code interne"':'')+'>')+'</label>'
  }).join('')
+ $('cameraFields').innerHTML=top.join('')
  visibleFields.forEach((f,i)=>$('spec'+i).value=draft[titleOf(f)]||'')
  suggestTitle()
 }
