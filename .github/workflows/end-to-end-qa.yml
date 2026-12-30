@@ -1,0 +1,30 @@
+name: Louest Parts end-to-end QA
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'qa/**'
+      - '.github/workflows/end-to-end-qa.yml'
+      - 'phones.js'
+      - 'index.html'
+permissions:
+  contents: read
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install browser test runner
+        run: |
+          npm install --no-save playwright@1.62.1
+          npx playwright install --with-deps chromium
+      - name: Test accounting and offline logic
+        run: node tests/cloud-sync.cjs
+      - name: Test responsive layouts
+        run: node tests/responsive.cjs
+      - name: Test complete workflows through UI
+        run: node qa/end-to-end.cjs
