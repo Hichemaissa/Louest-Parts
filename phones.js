@@ -1,0 +1,888 @@
+const $=id=>document.getElementById(id),cats=['Toutes','Écrans','Connecteurs de charge','Batteries','Chargeurs','Caméras','Autres pièces','Vitres tactiles','Cartes mères','Haut-parleurs','Microphones','Nappes','Châssis','Coques','Vitres arrière','Accessoires']
+const phonePaths=['M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z','M6 2h12v20H6zM10 19h4','M6 8h12a4 4 0 0 1 0 8H6a4 4 0 0 1 0-8M8 12h8','M6 5h12v17H6zM10 2h4M12 9v7M9 12h6','M6 7h12v11H6zM9 2v5M15 2v5M12 18v4','M3 6h18v15H3zM8 6l2-3h4l2 3M16 13a4 4 0 1 0-8 0 4 4 0 1 0 8 0','M3 12h18M12 3v18','M5 2h14v20H5zM8 11l6-6M9 15l7-7','M4 4h16v16H4zM9 9h6v6H9z','M3 9h5l6-5v16l-6-5H3zM18 7q6 5 0 10','M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v4','M5 2v11h9v9M10 2v6h9v14','M4 2h16v20H4zM7 5h10v14H7z','M5 2h14v20H5zM8 5h4v5H8z','M5 2h14v20H5zM9 5v4M12 15h1','M3 14v-3a9 9 0 0 1 18 0v3M3 13h4v7H3zM17 13h4v7h-4z']
+function icon(i){return '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="'+phonePaths[i]+'"/></svg>'}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+const demo=[]
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),money=n=>n.toLocaleString('fr-FR')+' DA',norm=s=>s.normalize('NFD').toLowerCase().replace(/[\u0300-\u036f\s_-]/g,'')
+const art=phonePaths.map(path=>'<rect width="80" height="60" rx="12" fill="#edf3fa"/><path transform="translate(16 6) scale(2)" fill="none" stroke="#26394f" stroke-width="1.6" stroke-linejoin="round" d="'+path+'"/>')
+
+let mine=[],official=[],data=[],cart={},filter=0,db,editing,ready=false,sales=[]
+const key=p=>norm(p[1]), source=p=>official.find(x=>norm(x.ref)===key(p))
+const valid=p=>Array.isArray(p)&&p.length>=5&&p.length<=11&&validDetails(p)&&p[9]==null&&validStock(p)&&typeof p[3]==="string"&&p[3].length<=2000&&[0,1].every(i=>typeof p[i]==='string'&&norm(p[i])&&p[i].length<=2000)&&Number.isInteger(p[2])&&cats[p[2]]&&p[2]>0&&[p[4],p[5]??0].every(v=>Number.isInteger(v)&&v>=0&&v<=999999999)
+function storage(write,sale){
+ if(lpSession)return write?lpWrite(write,sale):Promise.resolve(mine)
+ return new Promise((resolve,reject)=>{
+ const t=db.transaction('local',write?'readwrite':'readonly'),s=t.objectStore('local')
+ const r=s.get('parts')
+ if(write)r.onsuccess=()=>{
+ if(JSON.stringify(r.result??[])!==JSON.stringify(mine)){reject(Error('stale'));t.abort();return}
+ s.put(write,'parts')
+ if(sale){const sr=s.get('sales');sr.onsuccess=()=>s.put([sale,...(sr.result||[])],'sales')}
+ }
+ t.oncomplete=()=>resolve(r.result);t.onabort=()=>reject(t.error)
+ })
+}
+function readSales(){if(lpSession)return Promise.resolve(sales);
+ return new Promise((ok,fail)=>{const t=db.transaction('local','readonly'),r=t.objectStore('local').get('sales');t.oncomplete=()=>ok(r.result||[]);t.onabort=()=>fail(t.error)})
+}
+async function start(){
+ try{
+ db=await new Promise((ok,fail)=>{let r=indexedDB.open('LouestPhoneParts',1);r.onupgradeneeded=()=>r.result.createObjectStore('local');r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error)})
+ let saved=await storage()
+ if(!saved){saved=JSON.parse(localStorage.getItem('lp.phone.parts')||'[]');if(!Array.isArray(saved)||!saved.every(valid))throw Error();await storage(saved)}
+ mine=saved;sales=await readSales();ready=true
+ }catch{alert('Stockage local indisponible. Vos données existantes restent intactes.')}
+
+ rebuild()
+}
+function rebuild(){
+ const items=Object.entries(cart).map(([i,k])=>[key(data[i]),k])
+ data=[...mine]
+ cart={};for(const [id,n] of items){let i=data.findIndex(p=>key(p)===id);if(i>=0&&data[i][4]!=null)cart[i]=n}
+ $('suggestions').replaceChildren(...[...new Set(data.flatMap(p=>[p[1],...p[3].split(',').map(x=>x.trim())]))].map(s=>new Option(s,s)))
+ render();calc()
+}
+function searchPart(p,term,words){
+ const fields=[p[0],p[1],specsText(p),...Object.values(infoOf(p)),cats[p[2]],['','écran afficheur display','port usb fiche dock','batterie battery','chargeur secteur','appareil photo caméra','','tactile digitizer','carte mère','écouteur speaker','micro','flex','cadre','protection','dos cache arrière','accessoire'][p[2]]].map(norm)
+ const models=p[3].split(',').map(m=>m.trim())
+ const remaining=words.filter(w=>!fields.some(f=>f.includes(w)))
+ const score=m=>norm(m)===term?3:norm(m).includes(term)?2:remaining.every(w=>norm(m).includes(w))?1:0
+ const ranked=models.map(m=>[m,score(m)]).sort((a,b)=>b[1]-a[1])
+ if(!fields.some(f=>f.includes(term))&&!ranked[0][1])return null
+ return {models:ranked.map(x=>x[0]),rank:term===fields[1]?4:ranked[0][1]}
+}
+function render(){
+ const demoMode=data===demo
+ $('notice').hidden=!demoMode
+ stockSummary()
+ $('filters').innerHTML=cats.map((c,i)=>'<button class="'+(i===filter?'active':'')+'" onclick="filter='+i+';render()">'+icon(i)+c+'</button>').join('')
+
+ const term=norm($('q').value)
+ const words=$('q').value.split(/\s+/).map(norm).filter(Boolean)
+ const order=Number($('sort').value)
+ let list=[]
+ data.forEach((p,i)=>{
+   const a=$('availability').value,n=p[6]||0
+   if(a==="in"&&!n||a==="out"&&n||a==="low"&&(!n||n>(p[7]||0)))return
+   if(filter&&p[2]!==filter)return
+   const match=searchPart(p,term,words)
+   if(match)list.push({p,i,...match})
+ })
+ list.sort((a,b)=>(order?0:b.rank-a.rank)||Number(a.p[4]==null)-Number(b.p[4]==null)||(a.p[4]-b.p[4])*order)
+ $('matches').textContent=list.length+' pièce'+(list.length===1?'':'s')
+ $('results').innerHTML=list.map(({p,i,models})=>{
+ let o=source(p)
+ let confirmed=!demoMode&&o&&p[3]===o.models.join(', ')&&p[2]===o.category&&p[0]===o.name
+ let tag='<small>'+esc(specsText(p))+'</small>'
+ let more=models.length>2?'<details><summary>Voir les '+models.length+' modèles</summary><div>'+models.map(m=>modelBadge(p,m)).join('<br>')+'</div></details>':''
+ return '<div class=row><svg class=pic viewBox="0 0 80 60" fill="#26394f">'+(art[p[2]]||art[6])+'</svg><div class=info><span class=ref>'+esc(p[1])+'</span><b>'+esc(p[0])+'</b>'+tag+'<small>'+(p[3]?models.slice(0,2).map(m=>modelBadge(p,m)).join('<br>'):'Compatibilité non renseignée')+'</small>'+more+stockLine(p,i)+'</div>'+(!demoMode?'<button class="'+(p[4]==null?'primary':'edit')+'" onclick="edit('+i+')">'+(p[4]==null?'Saisir le prix':'Modifier')+'</button>':'')+(p[4]==null?'':'<span class=price>'+money(p[4])+'</span><button class=add aria-label="Ajouter au devis" onclick="change('+i+',1)">+</button>')+'</div>'
+ }).join('')||'<div class=empty>Aucune pièce trouvée. Vérifiez le modèle ou ajoutez une référence.</div>'
+}
+function stockError(p,wanted){return 'Stock insuffisant : '+(p?.[1]||'pièce inconnue')+' — Disponible : '+(p?.[6]??0)+' ; Demandé : '+wanted+'. '+((p?.[6]??0)===0?'Enregistrez une Entrée de stock si vous avez réellement la pièce.':'Réduisez la quantité du devis.')}
+function change(i,d){if(!data[i]||busy)return;const n=(cart[i]||0)+d;if(n>0)cart[i]=n;else delete cart[i];calc()}
+function quickSale(i){
+ const p=data[i];if(!p||busy)return;
+ if(!(p[6]>0))return alert(stockError(p,1));
+ const entries=Object.entries(cart);
+ if(entries.length&&(entries.length!==1||Number(entries[0][0])!==i||entries[0][1]!==1)&&!confirm('Remplacer le devis actuel par une vente de 1 × '+p[1]+' ?'))return;
+ reset();cart[i]=1;calc();openView('sale');$('quote').scrollIntoView({behavior:'smooth'});$('checkout').focus({preventScroll:true});
+}
+function renderMargin(valid,total){
+ let box=$('privateMargin')
+ if(!box){
+   box=document.createElement('details')
+   box.id='privateMargin'
+   box.className='tools'
+   box.style.display='block'
+   box.innerHTML='<summary style="cursor:pointer;color:#086556;font-weight:bold">Marge interne · hors impression</summary><p aria-live="polite"></p>'
+   $('records').before(box)
+ }
+ const items=Object.entries(cart)
+ box.hidden=!items.length||data===demo
+ if(box.hidden){box.style.display='none';return}
+ box.style.display='block'
+ const missing=items.filter(([i])=>data[i][5]==null).map(([i])=>data[i][1])
+ const cost=items.reduce((v,[i,k])=>v+(data[i][5]??0)*k,0)
+ const margin=total-cost-Number($('discount').value)
+ const info=box.lastChild
+ info.style.color=valid&&!missing.length&&margin<0?'#ad3022':'#42556b'
+ info.textContent=!valid?'Vérifiez les montants.':missing.length?'Prix d’achat à compléter · '+missing.join(', '):
+ 'Achats · '+money(cost)+' — Marge sur pièces après remise, hors main-d’œuvre · '+money(margin)
+}
+function calc(){
+$('printhead').textContent='Louest Parts Mobile · '+new Date().toLocaleDateString('fr-FR')+(data===demo?' — Démonstration, prix fictifs':'')
+let total=0,n=0
+$('basket').innerHTML=Object.entries(cart).map(([i,k])=>{let p=data[i];total+=p[4]*k;n+=k;return '<div class=item>'+esc(p[0])+'<br><small>'+esc(p[1])+' · '+k+' × '+money(p[4])+'</small><div class=line><button onclick="change('+i+',-1)">−</button>'+k+'<button onclick="change('+i+',1)">+</button><b class=end>'+money(p[4]*k)+'</b></div></div>'}).join('')||'<div class=empty><svg width="52" height="56" fill="none" stroke="#8093aa" stroke-width="2"><rect x="8" y="3" width="36" height="49" rx="6"/><path d="M16 15H36M16 23H36M16 31H28M25 36V47M20 41H30"/></svg>Votre devis est vide<br><small>Utilisez le bouton + pour ajouter une pièce.</small></div>'
+$('qty').textContent=n;if($('mobileBasketQty'))$('mobileBasketQty').textContent=n;$('count').textContent=data===demo?'Démo':n;$('sub').textContent=money(total)
+let t=total+Number($('labor').value)-Number($('discount').value),valid=t>=0&&$('labor').validity.valid&&$('discount').validity.valid
+renderMargin(valid,total);$('sum').textContent=valid?money(t):'À corriger';$('printbtn').disabled=!valid||!n
+}
+function reset(){cart={};$('labor').value=$('discount').value=0;calc()}
+
+$('mode').onchange=()=>{
+ if(($('mode').value==='demo')!==(data===demo)){
+ if(Object.keys(cart).length&&!confirm('Vider le devis pour changer de catalogue ?')){$('mode').value=data===demo?'demo':'all';return}
+ reset()
+ }
+ filter=0;$('q').value='';rebuild()
+}
+$('clear').onclick=reset;$('labor').oninput=$('discount').oninput=calc;$('q').oninput=$('sort').onchange=render
+$('editor').innerHTML=`
+<div class=line><h2 id=heading></h2><button type=button class=end aria-label="Fermer" onclick="$('modal').close()">✕</button></div>
+<div class=dzgrid>
+<label>Famille<select id=category></select></label>
+<label>Marque (facultatif)<input id=spec0 list=brands maxlength=100 placeholder="Ex. Samsung"></label></div>
+<datalist id=brands></datalist>
+<label>Référence unique *<div class=line><input id=code maxlength=55 required placeholder="Ex. BAT-A36"><button id=makeRef type=button>Auto</button></div></label>
+<small id=refHint>Utilisez la référence de la pièce ou générez un code interne.</small>
+<label>Désignation *<input required id=part maxlength=90 placeholder="Proposée automatiquement, modifiable"></label>
+<label>Modèles de téléphones compatibles (facultatif)<input id=models maxlength=2000></label><div id=checks></div>
+<div class=dzgrid><label>Prix d’achat (DA)<input type=number min=0 max=999999999 id=buy></label><label>Prix de vente (DA) *<input required type=number min=0 max=999999999 id=cost></label></div>
+<p id=gain class=muted></p>
+<details id=moreInfo><summary>Fiche technique, code-barres et majoration</summary>
+<label>Majoration (%)<input type=number min=0 max=10000 step=any id=rate></label>
+<div id=specs></div></details>
+<button class="primary wide">Enregistrer</button><button id=remove type=button class="wide edit">Supprimer cette pièce</button>
+<style>
+#modal{width:min(96%,570px);padding:20px}
+#editor .dzgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#editor .line label{flex:1}
+#editor input,#editor select{min-width:0;padding:9px}
+#editor #moreInfo{margin:12px 0;background:#f1f6fa;border-radius:10px;padding:12px}
+#moreInfo summary{color:#075f52;cursor:pointer;font-weight:600}
+#editor #specs{padding:0}
+#editor #gain:empty,#checks:empty{display:none}
+#editor #gain{margin:4px 0;color:#086556}
+#editor #code{flex:1}
+#editor #makeRef{margin-top:5px}
+#editor #refHint{display:block;margin-top:-5px}
+#editor #heading{margin:0}
+</style>`
+let autoTitle=true,generatedCode=false
+const singular=['','Écran','Connecteur de charge','Batterie','Chargeur','Caméra','Pièce','Vitre tactile','Carte mère','Haut-parleur','Microphone','Nappe','Châssis','Coque','Vitre arrière','Accessoire']
+function suggestTitle(){
+ if(!autoTitle)return
+ const id=selectedType(),code=$('code').value.trim()
+ const attrs=detailsForEditor().details
+
+ const name=[singular[id],$('spec0').value.trim(),modelList()[0],attrs.Technologie,attrs.Position,attrs['Référence fabricant']||code].filter(Boolean).join(' ')
+ $('part').value=code?name.slice(0,90):''
+}
+function checkRef(){
+ const code=norm($('code').value)
+ const used=code&&mine.some(p=>p!==editing&&key(p)===code)
+ $('refHint').textContent=used?'Référence existante. Ouvrez la fiche et choisissez Entrée pour réapprovisionner.':'Utilisez la référence de la pièce ou générez un code interne.'
+ $('refHint').style.color=used?'#ae331e':''
+ $('code').setCustomValidity?.(used?'Référence déjà utilisée':'')
+ suggestTitle()
+}
+$('makeRef').onclick=()=>{
+ const prefix=['','ECR','USB','BAT','CHG','CAM','ART','TAC','CM','HAP','MIC','NAP','CHA','COQ','VAR','ACC'][selectedType()]
+ let n=0,code
+ do{code=prefix+'-'+String(++n).padStart(3,'0')}while(mine.some(p=>key(p)===norm(code)))
+ if($('code').value.trim()&&!generatedCode&&!$('spec1').value)$('spec1').value=$('code').value.trim()
+ $('code').value=code;generatedCode=true;checkRef()
+}
+$('part').oninput=()=>{autoTitle=!$('part').value.trim()}
+$('code').oninput=()=>{generatedCode=false;checkRef()}
+$('spec0').oninput=$('specs').oninput=suggestTitle
+
+$('category').innerHTML=cats.slice(1).map((c,i)=>'<option value="'+(i+1)+'">'+c+'</option>').join('')
+$('category').onchange=()=>{drawSpecs();if(generatedCode)$('makeRef').click()}
+
+
+
+
+
+
+let fields=['part','code','category','models','cost']
+
+function edit(i){
+ if(!ready)return alert('Stockage local indisponible. Réessayez après le chargement.')
+ editing=data[i]
+ autoTitle=!editing;generatedCode=false;$('moreInfo').open=false
+ $('brands').replaceChildren(...[...new Set(['Samsung','Apple','Xiaomi','Redmi','POCO','Oppo','Realme','Huawei','Honor','Infinix','Tecno','Vivo','OnePlus','Google','Nokia','Motorola','Itel','Condor',...mine.map(p=>infoOf(p).Marque).filter(Boolean)])].map(v=>new Option(v,v)))
+ const p=editing||['','',filter||1,'',''],fixed=source(p)
+ $('heading').textContent=!editing?'Ajouter une pièce':p[4]==null?'Définir le prix':'Modifier la pièce'
+ fields.forEach((f,j)=>{$(f).value=p[j]??'';$(f).disabled=!!fixed&&j<4&&p[3]===fixed.models.join(', ')&&p[0]===fixed.name&&p[2]===fixed.category})
+ $('buy').value=p[5]??'';$('rate').value='';$('remove').hidden=!mine.includes(editing)
+
+
+
+
+
+
+
+ visibleFields=[];draft={...infoOf(p)};confirmedModels=new Set(p[10]?.checked||[]);drawChecks()
+ $('category').onchange()
+ $('initial').value=editing?(p[6]??0):1;$('initial').disabled=!!editing;$('entryFromEditor').hidden=!editing;$('initialHint').textContent=editing?'Quantité actuelle. Pour un achat ou un réapprovisionnement, utilisez Entrée de stock.':'Une nouvelle pièce ajoute automatiquement 1 unité au stock. Modifiez le nombre si nécessaire (0 si aucune).';
+ $('threshold').value=p[7]??0
+ checkRef();margin();$('modal').showModal();$('modal').scrollTop=0
+}
+function margin(){
+ let diff=+$('cost').value-+$('buy').value
+ $('gain').textContent=$('buy').value&&$('cost').value?'Marge brute unitaire : '+money(diff):''
+}
+$('rate').oninput=$('buy').oninput=()=>{
+ if($('buy').value&&$('rate').value)$('cost').value=Math.round(+$('buy').value*(1+$('rate').value/100))
+ margin()
+}
+$('cost').oninput=()=>{$('rate').value='';margin()}
+let busy=false
+async function save(next,sale){
+ if(busy)return
+ if(!ready)return alert('Stockage indisponible.')
+ if(data===demo&&Object.keys(cart).length&&!confirm('Quitter la démo et vider le devis fictif ?'))return
+ busy=true
+ try{await storage(next,sale)}catch(err){return alert(err?.message==='stale'?'Stock modifié. Actualisez le cloud ou rechargez le stock local avant de réessayer.':lpSession?'Enregistrement incertain. Actualisez le cloud avant de réessayer.':'Enregistrement impossible. Exportez une sauvegarde.')}finally{busy=false}
+ $('movement').close()
+ if(data===demo)reset()
+ mine=next;if(sale)sales=[sale,...sales];$('availability').value='';$('mode').value='all';filter=0;$('q').value='';$('modal').close();rebuild();return true
+}
+$('editor').onsubmit=e=>{
+ e.preventDefault()
+ let p=fields.map(f=>$(f).value.trim());p[2]=+p[2];p[4]=+p[4];p[5]=$('buy').value?+$('buy').value:null
+ if(!editing&&$('initial').value.trim()==='')return alert('Indiquez la quantité réelle en stock.');
+ p[6]=editing?.[6]??+$('initial').value;p[7]=+$('threshold').value
+ p[8]=editing?.[8]??(p[6]?[[Date.now(),p[6],'Stock initial']]:[])
+
+ p[3]=modelList().join(', ');p[10]=detailsForEditor()
+ if(!valid(p))return alert('Vérifiez les champs et les modèles.')
+ const barcode=infoOf(p)['Code-barres']
+ if(barcode&&mine.some(r=>r!==editing&&infoOf(r)['Code-barres']===barcode))return alert('Ce code-barres est déjà utilisé.')
+ if(mine.some(r=>r!==editing&&key(r)===key(p))||(source(p)&&(!editing||key(editing)!==key(p))))return alert('Cette référence existe déjà. Modifiez sa fiche.')
+ let next=mine.slice(),i=next.indexOf(editing);next[i<0?next.length:i]=p;save(next)
+}
+$('remove').onclick=()=>{if(confirm('Supprimer cette fiche, sa quantité et son historique, et la retirer du devis ?'))save(mine.filter(p=>p!==editing))}
+$('backup').onclick=()=>{
+ if(!ready||!mine.length)return alert('Aucune pièce locale à exporter.')
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({format:'phones-v1',parts:mine},null,2)],{type:'application/json'}));a.download='Louest-Phones-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+}
+$('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;e.target.value=''
+ try{
+ if(f.size>10000000)throw Error()
+ const fileData=JSON.parse(await f.text());let rows=fileData.format==='phones-v1'?fileData.parts:null
+ if(!Array.isArray(rows)||!rows.length||!rows.every(valid)||new Set(rows.map(key)).size!==rows.length)throw Error()
+ let merged=new Map(mine.map(p=>[key(p),p])),dup=0
+ for(let p of rows){if(merged.has(key(p)))dup++;merged.set(key(p),p)}
+ if(confirm('Importer '+rows.length+' fiche(s) ? Références locales remplacées : '+dup+'.'))await save([...merged.values()])
+ }catch{alert('Sauvegarde JSON invalide, trop grande ou contenant des doublons.')}
+}
+
+function validStock(p){
+ return [p[6]??0,p[7]??0].every(n=>Number.isInteger(n)&&n>=0&&n<=999999999)&&
+ (p[8]===undefined||Array.isArray(p[8])&&p[8].every(m=>Array.isArray(m)&&Number.isSafeInteger(m[0])&&Number.isSafeInteger(m[1])&&typeof m[2]==='string'))
+}
+$('mode').replaceChildren(new Option('Catalogue','all'))
+$('mode').hidden=true
+$('notice').textContent=''
+$('status').insertAdjacentHTML('beforebegin',`
+<style>
+#overview{padding:16px;background:#173650;color:white;border-radius:13px;margin:14px 0;line-height:1.65}
+#overview div{display:flex;gap:8px 20px;flex-wrap:wrap}
+#overview b{color:#ffba80}
+.stockActions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:9px;font-size:13px}
+.stockActions button{padding:6px 9px;font-size:13px}
+#movement,#modal{max-height:92dvh;overflow:auto}
+#journal{max-height:190px;overflow:auto;font-size:14px;overflow-wrap:anywhere}
+#journal div{border-bottom:1px solid #dee5ec;padding:9px 0}
+@media print{#overview,.stockActions{display:none}}
+</style><div id=overview aria-live=polite></div>`)
+const numberField=(id,label)=>'<label>'+label+'<input required type=number min=0 max=999999999 step=1 id='+id+'></label>'
+$('gain').insertAdjacentHTML('beforebegin','<div class=line>'+numberField('initial','Quantité réelle en stock *')+numberField('threshold','Seuil d’alerte')+'</div><small id=initialHint></small><button type=button class="wide primary" id=entryFromEditor hidden>＋ Entrée de stock (achat)</button>')
+$('entryFromEditor').onclick=()=>{const i=data.indexOf(editing);if(i<0)return alert('Référence introuvable.');$('modal').close();moveStock(i,1)}
+document.body.insertAdjacentHTML('beforeend',`
+<dialog id=movement><form id=moveForm>
+<div class=line><h2 id=direction></h2><button type=button class=end onclick="$('movement').close()">✕</button></div>
+<p id=balance></p>
+<label>Quantité<input id=units type=number min=1 step=1 required></label>
+<label>Motif (facultatif)<input id=reason maxlength=120 placeholder="Achat, vente, retour…"></label>
+<button class="wide primary">Valider le mouvement</button>
+<h3>Historique de la pièce</h3><div id=journal></div></form></dialog>`)
+function stockSummary(){
+ const units=mine.reduce((n,p)=>n+(p[6]??0),0)
+ const empty=mine.filter(p=>!p[6]).length
+ const low=mine.filter(p=>p[6]>0&&p[6]<=p[7]).length
+ $('overview').innerHTML='<strong>Gestion du stock</strong><div><span>Références <b>'+mine.length+'</b></span><span>Unités <b>'+units+'</b></span><span>Stock faible <b>'+low+'</b></span><span>Ruptures <b>'+empty+'</b></span></div>'
+ const missing=mine.filter(p=>p[6]&&p[5]==null).length
+ $('overview').innerHTML+='<details><summary>Valeur du stock au prix d’achat</summary>'+money(mine.reduce((sum,p)=>sum+(p[6]||0)*(p[5]||0),0))+(missing?' · Hors '+missing+' référence(s) sans prix d’achat':'')+'</details>'
+ renderSalesSummary()
+ if($('initialiseStock')){$('initialiseStock').hidden=!uninitialisedParts(mine).length;$('initialiseStock').textContent='Initialiser le stock ('+uninitialisedParts(mine).length+')'}
+ $('status').textContent=ready?'Stock local · Seule une vente validée ou un mouvement modifie les quantités.':'Stockage indisponible.'
+}
+function stockLine(p,i){
+ const n=p[6]??0
+ return '<div class=stockActions><strong style="color:'+(!n?'#b33526':n<=p[7]?'#995400':'#086556')+'">'+(!n?'Rupture · 0':(n<=p[7]?'Stock faible · ':'En stock · ')+n)+'</strong><button onclick="moveStock('+i+',1)">＋ Entrée (achat)</button><button '+(!n?'disabled':'')+' onclick="moveStock('+i+',-1)">Sortie</button><button class="primary" '+(!n?'disabled':'')+' onclick="quickSale('+i+')">Vendre</button></div>'
+}
+let moving,sign
+function stockQuantity(p){
+ const n=Number(p?.[6]??0);
+ if(!Number.isSafeInteger(n)||n<0||n>999999999)throw Error('Quantité enregistrée invalide : '+(p?.[1]||''));
+ return n;
+}
+function applyMovement(parts,ref,delta,note,now){
+ if(!Number.isSafeInteger(delta)||!delta)throw Error('Saisissez une quantité entière supérieure à zéro.');
+ const i=parts.findIndex(p=>key(p)===ref);
+ if(i<0)throw Error('Cette référence est introuvable. Rechargez la page.');
+ const old=parts[i],balance=stockQuantity(old)+delta;
+ if(!Number.isSafeInteger(balance)||balance<0||balance>999999999)throw Error('Quantité incorrecte. Disponible : '+stockQuantity(old));
+ const p=old.slice();p[6]=balance;
+ if(p[7]==null)p[7]=0;
+ if(p[8]!=null&&!Array.isArray(p[8]))throw Error('Historique invalide. Exportez une sauvegarde avant toute modification.');
+ p[8]=[...(p[8]||[]),[now,delta,note]];
+ if(!validStock(p))throw Error('La quantité ou le journal de stock existant est invalide.');
+ const next=parts.slice();next[i]=p;return {next,balance,ref:old[1]};
+}
+function moveStock(i,d){
+ const item=data[i];if(!ready||!item)return alert('Stock indisponible.');
+ moving=key(item);sign=d;
+ let n;try{n=stockQuantity(item)}catch(e){return alert(e.message)}
+ $('direction').textContent=d>0?'Entrée en stock':'Sortie de stock'
+ $('balance').textContent=item[1]+' · '+item[0]+' · Disponible : '+n
+ $('units').max=d>0?999999999-n:n
+ $('units').value=1;$('reason').value=''
+ $('journal').innerHTML=[...(Array.isArray(item[8])?item[8]:[])].reverse().map(([date,delta,note])=>'<div>'+new Date(date).toLocaleString('fr-FR')+' · <b>'+(delta>0?'+':'')+delta+'</b> '+esc(note)+'</div>').join('')||'Aucun mouvement.'
+ $('movement').showModal()
+}
+let movingBusy=false;
+$('moveForm').onsubmit=async e=>{
+ e.preventDefault();
+ if(movingBusy||busy)return;
+ movingBusy=true;
+ const btn=$('moveForm').querySelector('button.primary');btn.disabled=true;
+ try{
+  if(!ready)throw Error('Stockage indisponible.');
+  const latest=await storage();
+  if(!Array.isArray(latest))throw Error('Stockage indisponible.');
+  if(JSON.stringify(latest)!==JSON.stringify(mine)){mine=latest;rebuild()}
+  const delta=sign*Number($('units').value);
+  const result=applyMovement(mine,moving,delta,$('reason').value.trim()||(delta>0?'Entrée stock':'Sortie stock'),Date.now());
+  if(await save(result.next)){
+   $('feedback').textContent='Mouvement enregistré : '+result.ref+' — Disponible : '+result.balance;
+   alert('Mouvement enregistré : '+result.ref+' — Disponible : '+result.balance);
+  }
+ }catch(err){alert(err.message||'Enregistrement impossible.')}finally{btn.disabled=false;movingBusy=false;}
+}
+
+const specs={
+1:['Technologie|LCD|Incell|OLED|AMOLED|Super AMOLED','Montage|Avec châssis|Sans châssis','Couleur','Taille (pouces)'],
+2:['Connectique|USB-C|Lightning|Micro-USB','Montage|À souder|Nappe|Carte de charge'],
+3:['Capacité (mAh)','Tension (V)'],4:['Puissance (W)','Connectique','Charge rapide'],
+5:['Position|Avant|Arrière','Résolution (MP)','Objectif'],7:['Couleur','Taille (pouces)'],
+8:['Stockage (Go)','Mémoire (Go)','Réseau|4G|5G'],9:['Position|Interne|Externe'],
+10:['Position|Haut|Bas'],11:['Fonction|Volume|Power|Charge|Écran|Empreinte|Interconnexion|Autre'],
+12:['Couleur','Matière'],13:['Couleur','Matière'],14:['Couleur','Avec lentilles|Oui|Non'],15:['Type','Couleur','Connectique']}
+
+
+
+
+
+
+
+
+const schema=id=>['Marque','Référence fabricant','Code-barres','Emplacement','État|Neuf|Occasion|Reconditionné','Qualité|Original|Service Pack|Compatible|Premium','Variante du téléphone',...(specs[id]||[])]
+const titleOf=f=>f.split('|')[0]
+const infoOf=p=>p[10]?.details||{}
+function validDetails(p){
+ const x=p[10]
+ if(x==null)return true
+ return x.details&&typeof x.details==='object'&&!Array.isArray(x.details)&&Object.entries(x.details).every(([k,v])=>schema(p[2]).some(f=>titleOf(f)===k)&&typeof v==='string'&&v.length<=100)&&Array.isArray(x.checked)&&x.checked.every(m=>typeof m==='string'&&p[3].split(',').map(t=>t.trim()).includes(m))
+}
+const selectedType=()=>+$('category').value
+let draft={},visibleFields=[],confirmedModels=new Set()
+function drawSpecs(){
+ visibleFields.forEach((f,i)=>draft[titleOf(f)]=$('spec'+i).value)
+ visibleFields=schema(selectedType())
+ $('specs').innerHTML=visibleFields.map((f,i)=>{
+ if(!i)return ''
+ const [name,...choices]=f.split('|')
+ return '<label>'+name+(choices.length?'<select id=spec'+i+'><option value="">—</option>'+choices.map(v=>'<option>'+v+'</option>').join('')+'</select>':'<input id=spec'+i+' maxlength=100 '+(i===1?'placeholder="Si différente du code interne"':'')+'>')+'</label>'
+ }).join('')
+ visibleFields.forEach((f,i)=>$('spec'+i).value=draft[titleOf(f)]||'')
+ suggestTitle()
+}
+function modelList(){return [...new Set($('models').value.split(',').map(t=>t.trim()).filter(Boolean))]}
+function drawChecks(){
+ const models=modelList()
+ $('checks').innerHTML=models.length?'<small>Cochez uniquement les modèles vérifiés par test ou fiche constructeur.</small>'+models.map((m,i)=>'<label><input type=checkbox id=verified'+i+' '+(confirmedModels.has(m)?'checked':'')+'> '+esc(m)+'</label>').join(''):''
+ models.forEach((m,i)=>$('verified'+i).onchange=e=>e.target.checked?confirmedModels.add(m):confirmedModels.delete(m))
+}
+function detailsForEditor(){
+ let details={}
+ visibleFields.forEach((f,i)=>{const v=$('spec'+i).value.trim();if(v)details[titleOf(f)]=v})
+
+ return {details,checked:modelList().filter(m=>confirmedModels.has(m))}
+}
+function modelBadge(p,m){
+ const ok=p[10]?.checked?.includes(m)
+ return '<span style="color:'+(ok?'#086556':'#925300')+'">'+esc(m)+(ok?' · Vérifié manuellement':' · À vérifier')+'</span>'
+}
+function specsText(p){
+ return Object.entries(infoOf(p)).map(([k,v])=>k+' : '+v).join(' · ')
+}
+$('models').required=false
+$('models').placeholder='Facultatif · ex. Galaxy A36 5G, SM-A366B'
+
+
+$('models').oninput=()=>{drawChecks();suggestTitle()}
+$('q').placeholder='Référence, modèle, code-barres, iPhone, Galaxy…'
+$('overview').insertAdjacentHTML('afterend',`<div class="stocknav"><select id=availability aria-label="Disponibilité"><option value="">Tout le stock</option><option value=in>Disponible</option><option value=low>Stock faible</option><option value=out>Rupture</option></select><button id=history>Journal du stock</button></div><dialog id=logbook><div class=line><h2>Mouvements</h2><button class=end onclick="$('logbook').close()">Fermer</button></div><input id=logQuery placeholder="Référence, motif ou date"><div id=logRows></div></dialog>
+<style>
+.filters button{display:inline-flex;align-items:center;gap:6px}
+.drives{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:10px;align-items:end;background:#eef4fa;padding:14px;border-radius:12px;flex:1 0 100%;margin-top:8px}
+.drives label{margin:0;font-size:13px;font-weight:600;min-width:0}
+.drives select{display:block;width:100%;min-width:0;background:white;padding:10px 6px;margin-top:5px}
+#driveEditor{grid-template-columns:repeat(2,minmax(0,1fr))}
+#specs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;padding:12px;background:#f1f6fa;border-radius:10px;margin:14px 0}
+#specs label{min-width:0;margin:5px 0;font-size:13px}
+#specs input,#specs select{min-width:0;background:white}
+#checks input{width:auto}
+#checks{max-height:145px;overflow:auto}
+#logRows section{padding:12px 0;border-bottom:1px solid #dae3ec;overflow-wrap:anywhere}
+.stocknav{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+#overview summary{cursor:pointer;font-size:13px}
+#logbook{max-height:85dvh}
+@media print{.stocknav{display:none!important}}
+</style>`)
+$('availability').onchange=render
+function listMoves(){
+ const q=norm($('logQuery').value)
+ const rows=mine.flatMap(p=>(p[8]||[]).map(([t,d,n])=>[t,d,n,p[1],p[0]])).sort((a,b)=>b[0]-a[0])
+ $('logRows').innerHTML=rows.map(([t,d,n,r,name])=>{
+ const date=new Date(t).toLocaleString('fr-FR')
+ return norm([r,name,n,date].join(' ')).includes(q)?'<section><strong>'+esc(r)+' · '+(d>0?'+':'')+d+'</strong> '+esc(name)+'<br><small>'+date+' · '+esc(n)+'</small></section>':''
+ }).join('')||'Aucun mouvement.'
+}
+$('history').onclick=()=>{$('logQuery').value='';listMoves();$('logbook').showModal()}
+$('logQuery').oninput=listMoves
+
+// Sales are stored in the same IndexedDB transaction as stock movements.
+function dayKey(t){const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function makeSale(parts,basket,name,labor,discount,now,id){
+ const entries=Object.entries(basket);
+ if(!entries.length||![labor,discount].every(x=>Number.isFinite(x)&&x>=0))throw Error('Vérifiez le devis.');
+ let rows=[];
+ for(const [i,qty] of entries){
+  const p=parts[i];if(!p||!Number.isSafeInteger(qty)||qty<=0||qty>(p[6]??0))throw Error(stockError(p,qty));
+  rows.push({ref:p[1],name:p[0],qty,price:p[4],cost:p[5]??null});
+ }
+ const subtotal=rows.reduce((v,r)=>v+r.price*r.qty,0),total=subtotal+labor-discount;
+ if(!Number.isFinite(total)||total<0)throw Error('Montant incorrect.');
+ const purchase=rows.every(r=>r.cost!==null)?rows.reduce((v,r)=>v+r.cost*r.qty,0):null;
+ const sale={id,time:now,day:dayKey(now),name:name||'Comptoir',rows,subtotal,labor,discount,total,purchase};
+ const next=parts.map((p,i)=>{const qty=basket[i];if(!qty)return p;const copy=p.slice();copy[6]-=qty;copy[8]=[...(p[8]||[]),[now,-qty,'Vente '+id]];return copy;});
+ return {sale,next};
+}
+function salesStats(day){const rows=sales.filter(s=>s.day===day);
+ return {count:rows.length,total:rows.reduce((v,s)=>v+s.total,0),units:rows.reduce((v,s)=>v+s.rows.reduce((a,r)=>a+r.qty,0),0),gross:rows.every(s=>s.purchase!==null)?rows.reduce((v,s)=>v+s.subtotal-s.discount-s.purchase,0):null};
+}
+function renderSalesSummary(){
+ const box=$('saleOverview');if(!box)return;const s=salesStats(dayKey(Date.now()));
+ box.innerHTML='<strong>Ventes du jour</strong><div class="saleNumbers"><span>Chiffre d’affaires <b>'+money(s.total)+'</b></span><span>Ventes <b>'+s.count+'</b></span><span>Pièces vendues <b>'+s.units+'</b></span><span>Marge brute pièces (hors main-d’œuvre) <b>'+(s.gross===null?'Prix d’achat à compléter':money(s.gross))+'</b></span></div>';
+}
+$('overview').insertAdjacentHTML('afterend',`<section id="salesPanel"><div id="saleOverview"></div><button id="salesHistory">Historique des ventes</button></section>
+<dialog id="salesDialog"><div class="salesTitle"><div><small>LOUEST PARTS · TÉLÉPHONIE</small><h2>Historique des ventes</h2><p>Consultez vos transactions et les résultats de la période.</p></div><button class="end" onclick="$('salesDialog').close()">Fermer ✕</button></div>
+<div class="salesFilters"><label>Rechercher<input type="search" id="salesSearch" placeholder="Client, référence, pièce, n° de vente"></label><label>Du<input type="date" id="salesFrom"></label><label>Au<input type="date" id="salesTo"></label></div>
+<div class="salesActions"><button id="todaySales">Aujourd’hui</button><button id="monthSales">Ce mois</button><button id="allSales">Toutes les dates</button><button id="exportSales" class="primary end">Exporter CSV</button></div>
+<div id="salesKPIs" class="salesKPIs"></div>
+<div class="salesTableWrap"><table class="salesTable"><thead><tr><th>Vente</th><th>Date / heure</th><th>Client</th><th>Pièces</th><th>Total (DA)</th><th>Marge pièces (DA)</th><th></th></tr></thead><tbody id="salesRows"></tbody></table></div><p id="salesTotal" role="status"></p></dialog>
+<style>
+#salesPanel{background:#fff;border:1px solid #e0e5ed;border-radius:13px;padding:16px;margin:12px 0}#saleOverview strong{font-size:19px}.saleNumbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;margin:12px 0}.saleNumbers span{font-size:12px;color:#596b82}.saleNumbers b{display:block;font-size:19px;color:#086556;margin-top:5px}#salesDialog{width:min(96vw,1120px);max-height:92dvh;overflow:auto;padding:24px;background:#f7f9fc}.salesTitle{display:flex;align-items:flex-start;gap:12px}.salesTitle small{font-size:11px;font-weight:800;letter-spacing:1px;color:#b94a00}.salesTitle h2{margin-top:6px;font-size:27px}.salesTitle p{margin:6px 0;color:#596b82;font-size:14px}.salesFilters{display:grid;grid-template-columns:minmax(180px,2fr) repeat(2,minmax(130px,1fr));gap:10px}.salesFilters label{min-width:0;margin:12px 0 6px}.salesActions{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 14px}.salesKPIs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}.salesKPIs>div{background:#fff;border:1px solid #dce2ea;border-radius:12px;padding:13px}.salesKPIs small{display:block;font-size:12px}.salesKPIs b{display:block;font-size:21px;color:#183650;margin-top:6px;overflow-wrap:anywhere}.salesTableWrap{overflow:auto;max-height:45dvh;border:1px solid #dce2ea;border-radius:12px;background:#fff}.salesTable{border-collapse:collapse;width:100%;min-width:760px;font-size:14px}.salesTable th{position:sticky;top:0;background:#183650;color:#fff;text-align:left;font-size:12px;padding:13px;white-space:nowrap}.salesTable td{padding:13px;border-bottom:1px solid #e7ebf1;vertical-align:top}.salesTable td:nth-child(5),.salesTable td:nth-child(6){white-space:nowrap;font-weight:bold}.salesTable td button{padding:7px 10px;font-size:12px}.salesDetail td{background:#f0f5fa}.saleLines{width:100%;font-size:13px}.saleLines td{padding:8px;border-bottom:1px solid #dce2ea;white-space:normal!important;font-weight:normal!important}.salesTable tbody tr:nth-child(4n+1){background:#fbfcfe}#salesTotal{font-size:13px;color:#596b82}#checkout{margin:8px 0}@media(max-width:650px){#salesDialog{padding:14px}.salesTitle h2{font-size:22px}.salesFilters{grid-template-columns:repeat(2,minmax(0,1fr))}.salesFilters label:first-child{grid-column:1/-1}.salesKPIs{grid-template-columns:repeat(2,minmax(0,1fr))}.salesKPIs b{font-size:17px}}@media print{#salesPanel,#checkout,#salesDialog{display:none!important}}</style>`);
+let filteredSales=[];
+function filterSalesRecords(records,query,from,to){
+ const words=query.trim().split(/\s+/).map(norm).filter(Boolean);
+ if(from&&to&&from>to)return [];
+ return records.filter(s=>(!from||s.day>=from)&&(!to||s.day<=to)&&words.every(q=>norm([s.id,s.name,...s.rows.flatMap(r=>[r.ref,r.name])].join(' ')).includes(q))).sort((a,b)=>b.time-a.time);
+}
+function grossSale(s){return s.purchase==null?null:s.subtotal-s.discount-s.purchase;}
+function summarizeSales(rows){return {total:rows.reduce((v,s)=>v+s.total,0),count:rows.length,units:rows.reduce((v,s)=>v+s.rows.reduce((a,r)=>a+r.qty,0),0),gross:rows.every(s=>grossSale(s)!==null)?rows.reduce((v,s)=>v+grossSale(s),0):null};}
+function renderSalesHistory(){
+ const from=$('salesFrom').value,to=$('salesTo').value;
+ filteredSales=filterSalesRecords(sales,$('salesSearch').value,from,to);
+ const totals=summarizeSales(filteredSales);
+ $('salesKPIs').innerHTML=[['Chiffre d’affaires',money(totals.total)],['Ventes',totals.count],['Pièces vendues',totals.units],['Marge brute pièces',totals.gross===null?'Incomplète':money(totals.gross)]].map(([k,v])=>'<div><small>'+esc(k)+'</small><b>'+esc(v)+'</b></div>').join('');
+ $('salesRows').innerHTML=filteredSales.map((s,i)=>{
+ const margin=grossSale(s),date=new Date(s.time),quantity=s.rows.reduce((a,r)=>a+r.qty,0);
+ return '<tr><td><b>'+esc(s.id)+'</b></td><td>'+esc(date.toLocaleDateString('fr-FR'))+'<br><small>'+esc(date.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}))+'</small></td><td>'+esc(s.name)+'</td><td>'+quantity+'</td><td>'+money(s.total)+'</td><td>'+(margin===null?'Non disponible':money(margin))+'</td><td><button aria-expanded="false" onclick="toggleSaleDetail('+i+',this)">Détails</button></td></tr><tr class="salesDetail" id="saleDetail'+i+'" hidden><td colspan="7"><table class="saleLines">'+s.rows.map(r=>'<tr><td><b>'+esc(r.ref)+'</b><br>'+esc(r.name)+'</td><td>'+r.qty+' × '+money(r.price)+'</td><td>'+money(r.qty*r.price)+'</td></tr>').join('')+'</table><p><b>Pièces :</b> '+money(s.subtotal)+' · <b>Main-d’œuvre :</b> '+money(s.labor)+' · <b>Remise :</b> '+money(s.discount)+' · <b>Total :</b> '+money(s.total)+'</p></td></tr>';
+ }).join('')||'<tr><td colspan="7" class="empty">Aucune vente pour ces critères.</td></tr>';
+ $('salesTotal').textContent=from&&to&&from>to?'La date de début doit précéder la date de fin.':totals.count+' vente(s) · '+money(totals.total)+' · Marge brute pièces hors main-d’œuvre (prix d’achat requis).';
+ $('exportSales').disabled=!filteredSales.length;
+}
+function toggleSaleDetail(i,btn){const row=$('saleDetail'+i);row.hidden=!row.hidden;btn.setAttribute('aria-expanded',String(!row.hidden));btn.textContent=row.hidden?'Détails':'Masquer'}
+async function listSales(){try{sales=await readSales()}catch{return alert('Historique indisponible.')};renderSalesSummary();renderSalesHistory()}
+function setSalesPeriod(from,to){$('salesFrom').value=from;$('salesTo').value=to;renderSalesHistory()}
+$('salesHistory').onclick=()=>openView('history');
+$('salesSearch').oninput=renderSalesHistory;$('salesFrom').onchange=$('salesTo').onchange=renderSalesHistory;
+$('todaySales').onclick=()=>setSalesPeriod(dayKey(Date.now()),dayKey(Date.now()));
+$('monthSales').onclick=()=>setSalesPeriod(dayKey(Date.now()).slice(0,7)+'-01',dayKey(Date.now()));
+$('allSales').onclick=()=>setSalesPeriod('','');
+$('exportSales').onclick=()=>{
+ const cell=x=>{let s=String(x??'');if(typeof x==='string'&&/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'};
+ const lines=[['Vente','Date','Client','Articles','Quantité totale','Sous-total pièces DA','Main-d’œuvre DA','Remise DA','Total vente DA','Marge brute pièces DA'],...filteredSales.map(s=>[s.id,s.day,s.name,s.rows.map(r=>r.ref+' × '+r.qty+' ('+r.name+')').join(' | '),s.rows.reduce((a,r)=>a+r.qty,0),s.subtotal,s.labor,s.discount,s.total,grossSale(s)])].map(r=>r.map(cell).join(';')).join('\n');
+ const url=URL.createObjectURL(new Blob(['\uFEFF'+lines],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='Louest-Phones-ventes-'+dayKey(Date.now())+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
+};
+$('archive').insertAdjacentHTML('afterend','<button id=checkout class="wide dark">Valider la vente · Déduire du stock</button>');
+$('checkout').onclick=async()=>{
+ if(busy||!ready)return;
+ calc();
+ if($('printbtn').disabled)return alert('Vérifiez le devis.');
+ $('checkout').disabled=true;
+ // Refresh the stock before validation; IndexedDB still protects the atomic write from races.
+ try{
+  const latest=await storage();
+  if(!Array.isArray(latest))throw Error('Stock indisponible.');
+  if(JSON.stringify(latest)!==JSON.stringify(mine)){mine=latest;rebuild();$('checkout').disabled=false;return alert('Le stock a changé. Vérifiez les quantités actualisées et confirmez à nouveau.')}
+ }catch(e){$('checkout').disabled=false;return alert('Impossible de relire le stock. Rechargez la page.')}
+ const now=Date.now(),id='V-'+now+'-'+Math.random().toString(36).slice(2,8);
+ let result;try{result=makeSale(mine,cart,$('client').value.trim(),Number($('labor').value),Number($('discount').value),now,id)}catch(e){
+ $('checkout').disabled=false;
+ const shortage=Object.entries(cart).find(([i,n])=>mine[i]&&n>(mine[i][6]??0));
+ if(shortage&&confirm(e.message+'\n\nAvez-vous réellement cette pièce et souhaitez-vous enregistrer une entrée de stock maintenant ?'))moveStock(Number(shortage[0]),1);
+ else if(!shortage)alert(e.message);
+ return;
+ }
+ if(!confirm('Confirmer la vente de '+money(result.sale.total)+' ? Les pièces seront déduites du stock.')){$('checkout').disabled=false;return;}
+ try{if(await save(result.next,result.sale)){reset();$('client').value='';$('feedback').textContent='Vente '+id+' enregistrée. Stock et ventes du jour actualisés.'}}finally{$('checkout').disabled=false;}
+};
+// Existing catalogue cards which never had a stock movement can be initialized explicitly.
+function uninitialisedParts(parts){return parts.filter(p=>(p[6]??0)===0&&(p[8]==null||Array.isArray(p[8])&&!p[8].length))}
+$('history').insertAdjacentHTML('afterend','<button class="primary" id="initialiseStock">Initialiser le stock</button>');
+document.body.insertAdjacentHTML('beforeend',`<dialog id="initialiseDialog"><form id="initialiseForm"><div class="line"><h2>Initialiser les pièces existantes</h2><button type="button" class="end" onclick="$('initialiseDialog').close()">Fermer</button></div><p>Uniquement les fiches à zéro sans aucun mouvement. Cochez les pièces réellement présentes et indiquez leur quantité.</p><div id="initialiseRows"></div><button type="submit" class="wide primary">Enregistrer les quantités sélectionnées</button></form></dialog><style>#initialiseDialog{max-height:90dvh;overflow:auto}#initialiseRows .initialiseRow{display:grid;grid-template-columns:auto 1fr 90px;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #e8edf3}#initialiseRows input[type=checkbox]{width:auto}#initialiseRows input[type=number]{width:90px}</style>`);
+let initialRefs=[];
+$('initialiseStock').onclick=()=>{
+ const rows=uninitialisedParts(mine);if(!rows.length)return alert('Aucune fiche à initialiser.');
+ initialRefs=rows.map(key);
+ $('initialiseRows').innerHTML=rows.map((p,i)=>'<div class="initialiseRow"><input type="checkbox" id="initCheck'+i+'" checked aria-label="Sélectionner '+esc(p[1]).replaceAll('"','&quot;')+'"><div><b>'+esc(p[1])+'</b><br><small>'+esc(p[0])+'</small></div><input type="number" min="1" max="999999999" step="1" value="1" id="initQty'+i+'" aria-label="Quantité"></div>').join('');
+ $('initialiseDialog').showModal();
+};
+$('initialiseForm').onsubmit=async e=>{
+ e.preventDefault();if(busy||movingBusy)return;
+ const selected=initialRefs.map((ref,i)=>({ref,qty:Number($('initQty'+i).value),selected:$('initCheck'+i).checked})).filter(x=>x.selected);
+ if(!selected.length)return alert('Sélectionnez au moins une pièce.');
+ if(!confirm('Confirmez que les '+selected.length+' référence(s) sélectionnée(s) sont réellement disponibles ? Les quantités seront enregistrées.'))return;
+ movingBusy=true;
+ try{
+  const latest=await storage();if(!Array.isArray(latest))throw Error('Stock indisponible.');
+  if(JSON.stringify(latest)!==JSON.stringify(mine)){mine=latest;rebuild();}
+  const ok=new Set(uninitialisedParts(mine).map(key));
+  if(selected.some(x=>!ok.has(x.ref)))throw Error('Le stock a changé. Fermez puis rouvrez cette fenêtre.');
+  let next=mine;
+  for(const x of selected)next=applyMovement(next,x.ref,x.qty,'Stock initial confirmé',Date.now()).next;
+  if(await save(next)){$('initialiseDialog').close();alert('Stock initial enregistré : '+selected.length+' référence(s).')}
+ }catch(e){alert(e.message||'Initialisation impossible.')}finally{movingBusy=false;}
+};
+window.addEventListener('focus',()=>{if(ready)readSales().then(x=>{sales=x;renderSalesSummary()}).catch(()=>{})});
+// Workspaces keep the same catalogue, basket and local IndexedDB data.
+const workspace=document.querySelector('main'), catalogue=workspace.querySelector('section');
+workspace.id='appWorkspace';catalogue.id='catalogWorkspace';
+const header=document.querySelector('header');
+header.insertAdjacentHTML('beforeend',`<div class="workspaceNav"><button data-view="dashboard" aria-current="page" onclick="openView('dashboard')">▦ Tableau de bord</button><button data-view="stock" onclick="openView('stock')">▤ Gestion du stock</button><button data-view="sale" onclick="openView('sale')">＋ Vente / Devis</button><button data-view="history" onclick="openView('history')">◷ Historique</button></div>`);
+header.querySelector('button.primary').onclick=()=>{openView('stock');edit()};
+header.querySelector('nav button:last-child').onclick=()=>{openView('sale');$('quote').scrollIntoView({behavior:'smooth'})};
+workspace.insertAdjacentHTML('beforebegin',`<section id="dashboardWorkspace"><div class="dashboardHeading"><div><small>LOUEST PARTS · TÉLÉPHONIE</small><h1>Tableau de bord</h1><p>Vue d’ensemble de votre activité et du stock.</p></div><button class="primary" onclick="openView('sale')">＋ Nouvelle vente</button></div><div id="dashboardGrid"></div><div class="dashboardShortcuts"><button onclick="openView('stock')"><b>Gestion du stock</b><small>Pièces, entrées, sorties et alertes</small></button><button onclick="openView('sale')"><b>Ventes et devis</b><small>Rechercher, préparer et valider</small></button><button onclick="openView('history')"><b>Historique des ventes</b><small>Transactions, recherche et export CSV</small></button></div></section>`);
+$('dashboardGrid').append($('overview'),$('salesPanel'));
+const oldHistory=$('salesDialog'),historyPage=document.createElement('section');historyPage.id='salesDialog';historyPage.className='historyWorkspace';
+while(oldHistory.firstChild)historyPage.append(oldHistory.firstChild);
+oldHistory.replaceWith(historyPage);
+workspace.insertAdjacentElement('afterend',historyPage);
+historyPage.querySelector('.salesTitle button').textContent='Retour au tableau de bord';historyPage.querySelector('.salesTitle button').onclick=()=>openView('dashboard');
+const catalogTitle=catalogue.querySelector('h1'),catalogIntro=catalogue.querySelector('.muted');
+let historyStarted=false;
+function openView(view){
+ if(!['dashboard','stock','sale','history'].includes(view))view='dashboard';
+ document.body.dataset.view=view;
+ document.querySelectorAll('.workspaceNav button').forEach(b=>{if(b.dataset.view===view)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+ catalogTitle.textContent=view==='sale'?'Nouvelle vente / Devis':'Gestion du stock';
+ catalogIntro.textContent=view==='sale'?'Recherchez une pièce, ajoutez-la au devis, puis confirmez la vente.':'Gérez les pièces, leur compatibilité et les quantités disponibles.';
+ if(view==='history'&&ready){
+  if(!historyStarted){$('salesSearch').value='';$('salesFrom').value=dayKey(Date.now());$('salesTo').value=dayKey(Date.now());historyStarted=true;}
+  listSales()
+ }
+ window.scrollTo({top:0,behavior:'instant'});
+}
+document.head.insertAdjacentHTML('beforeend',`<style>
+body[data-view] header nav{max-width:1310px;padding:0 4%}
+.workspaceNav{display:flex;gap:7px;max-width:1310px;margin:0 auto;padding:0 4% 14px;overflow-x:auto;scrollbar-width:thin}
+.workspaceNav button{background:transparent!important;border:1px solid #3b4c61!important;color:#e5edf5!important;white-space:nowrap;font-size:14px;padding:11px 15px}
+.workspaceNav button[aria-current=page]{background:#ff7932!important;color:#182537!important;border-color:#ff7932!important}
+#dashboardWorkspace,.historyWorkspace{max-width:1310px;margin:0 auto;padding:30px 4% 60px}
+.dashboardHeading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px}
+.dashboardHeading small{color:#b94a00;font-size:11px;font-weight:800;letter-spacing:1px}
+.dashboardHeading h1{margin:9px 0}
+.dashboardHeading p{margin:0;color:#596b82}
+.dashboardHeading button{white-space:nowrap}
+#dashboardGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+#dashboardGrid #overview,#dashboardGrid #salesPanel{margin:0;min-width:0;padding:20px;height:100%;box-shadow:0 5px 20px #162d3808}
+#dashboardGrid #overview div{margin-top:16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#dashboardGrid #overview div span{color:#e6eef6;font-size:13px}
+#dashboardGrid #overview div b{display:block;font-size:25px}
+#dashboardGrid #overview details{margin-top:14px}
+.dashboardShortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:18px}
+.dashboardShortcuts button{text-align:left;background:#fff;border:1px solid #dce2ea;padding:18px;border-radius:14px;min-height:90px}
+.dashboardShortcuts b{display:block;font-size:18px;margin-bottom:6px}
+.dashboardShortcuts small{display:block;font-weight:400}
+body:not([data-view=dashboard]) #dashboardWorkspace,body:not([data-view=history]) .historyWorkspace,body[data-view=dashboard] #appWorkspace,body[data-view=history] #appWorkspace{display:none!important}
+body[data-view=stock] #appWorkspace{grid-template-columns:minmax(0,1fr)}
+body[data-view=stock] #quote,body[data-view=stock] #results .add{display:none!important}
+body[data-view=sale] #catalogWorkspace>.tools,body[data-view=sale] #results .edit,body[data-view=sale] #results .stockActions button,body[data-view=sale] #history,body[data-view=sale] #initialiseStock{display:none!important}
+body[data-view=sale] #results .stockActions{font-size:13px}
+.historyWorkspace#salesDialog{position:static;width:100%;max-height:none;overflow:visible;padding:28px 4% 60px;border:none;background:transparent;box-shadow:none}
+.historyWorkspace .salesTableWrap{max-height:none}
+body.review #dashboardWorkspace,body.review .historyWorkspace,body.review #mobileBasketShortcut{display:none!important}
+@media(max-width:760px){#dashboardGrid,.dashboardShortcuts{grid-template-columns:1fr}.workspaceNav{padding-bottom:10px}.workspaceNav button{padding:9px 10px;font-size:13px}.dashboardHeading{align-items:flex-start;flex-wrap:wrap}.dashboardHeading h1{font-size:26px}.dashboardHeading button{white-space:normal}.historyWorkspace#salesDialog{padding:18px 4% 40px}}
+@media print{#dashboardWorkspace,.historyWorkspace,.workspaceNav{display:none!important}}
+</style>`);
+openView('dashboard');
+// Touch-first small-screen layout. All desktop views and data stay unchanged.
+document.body.insertAdjacentHTML('beforeend','<button id="mobileBasketShortcut" type="button" onclick="openView(\'sale\');$(\'quote\').scrollIntoView({behavior:\'smooth\',block:\'start\'})">Mon devis <span id="mobileBasketQty">0</span></button>');
+document.head.insertAdjacentHTML('beforeend',`<style>
+#mobileBasketShortcut{display:none}
+@media screen and (max-width:700px){
+html{max-width:100%;-webkit-text-size-adjust:100%}
+body{max-width:100%;margin:0}
+header{width:100%}
+body[data-view] header nav{display:grid;grid-template-columns:30px minmax(0,1fr) minmax(0,1fr);gap:8px;height:auto;max-width:100%;padding:12px 14px 8px}
+header nav svg{width:28px;height:32px;grid-column:1;grid-row:1}
+header nav strong{grid-column:2/4;grid-row:1;font-size:23px;line-height:1.2;letter-spacing:-.6px}
+header nav button{min-height:42px;font-size:13px;padding:9px 8px;white-space:normal;overflow-wrap:anywhere;margin:0}
+header nav button.primary{grid-column:1/3;grid-row:2}
+header nav button:last-child{grid-column:3;grid-row:2}
+.workspaceNav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:6px 14px 12px;gap:7px;overflow:visible;width:100%}
+.workspaceNav button{min-height:44px;font-size:13px;line-height:1.2;padding:9px 7px;white-space:normal;text-align:center}
+#dashboardWorkspace,.historyWorkspace#salesDialog,#appWorkspace{width:100%;max-width:100%;padding:18px 12px 80px;margin:0}
+#appWorkspace{grid-template-columns:minmax(0,1fr)!important;gap:18px}
+#catalogWorkspace,#dashboardWorkspace,#quote,#dashboardGrid,#salesPanel,#overview,#results{min-width:0;max-width:100%}
+h1{font-size:24px;line-height:1.2;overflow-wrap:anywhere}
+.dashboardHeading{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.dashboardHeading button{width:100%;min-height:44px}
+#dashboardGrid,.dashboardShortcuts{grid-template-columns:minmax(0,1fr);gap:12px}
+#dashboardGrid #overview,#dashboardGrid #salesPanel{padding:16px}
+#dashboardGrid #overview div{gap:10px}
+#dashboardGrid #overview div b{font-size:23px}
+.saleNumbers{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.saleNumbers span{font-size:12px;overflow-wrap:anywhere}
+.saleNumbers b{font-size:19px;line-height:1.2;overflow-wrap:anywhere}
+#salesHistory{width:100%;min-height:44px}
+.dashboardShortcuts button{min-height:72px;padding:14px}
+.search{margin:16px 0 12px;padding:6px 8px;min-width:0}
+.search input{min-width:0;font-size:16px;padding:10px 5px}
+.search svg{flex:0 0 23px}
+.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:12px}
+.filters button{min-height:42px;justify-content:flex-start;text-align:left;border-radius:10px;padding:8px 10px;white-space:normal;font-size:13px;overflow-wrap:anywhere}
+.filters .drives{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));margin:3px 0 0;padding:10px}
+.stocknav{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.stocknav select{grid-column:1/-1;width:100%;min-height:44px;font-size:16px}
+.stocknav button{min-height:44px;font-size:13px;padding:9px 7px;white-space:normal;overflow-wrap:anywhere}
+#catalogWorkspace>.line{display:flex;flex-wrap:wrap;gap:8px}
+#sort{max-width:100%;min-height:40px;font-size:14px;padding:8px}
+#results{border:none;background:transparent;box-shadow:none;overflow:visible}
+#results .row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:9px;position:relative;background:#fff;border:1px solid #e0e5ed!important;border-radius:13px;margin:0 0 10px;padding:12px;min-width:0;box-shadow:0 2px 10px #18253708}
+#results .row .pic{width:52px;height:52px;grid-column:1;grid-row:1}
+#results .row .info{grid-column:2;grid-row:1;min-width:0;width:auto;overflow-wrap:anywhere}
+#results .row .info>b{font-size:15px;line-height:1.3}
+#results .row .info small{font-size:12px}
+#results .row .ref{font-size:12px}
+#results .row .price{grid-column:1/-1;grid-row:auto;justify-self:end;font-size:17px;margin:0}
+#results .row>.edit{grid-column:1/-1;margin:0;min-height:42px;border:1px solid #dce2ea;border-radius:9px;width:100%;text-align:center}
+#results .row>.primary{grid-column:1/-1;min-height:44px}
+#results .stockActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:10px}
+#results .stockActions strong{grid-column:1/-1;font-size:13px;letter-spacing:0}
+#results .stockActions button{white-space:normal;font-size:12px;min-height:40px;padding:7px 4px;overflow-wrap:anywhere}
+#results .stockActions button.primary{grid-column:1/-1}
+body[data-view=sale] #results .row{grid-template-columns:minmax(0,1fr) 54px;align-items:center}
+body[data-view=sale] #results .row .pic{display:none}
+body[data-view=sale] #results .row .info{grid-column:1/-1;grid-row:1}
+body[data-view=sale] #results .row .price{grid-column:1;grid-row:2;justify-self:start}
+body[data-view=sale] #results .row .add{grid-column:2;grid-row:2;min-height:44px;width:54px;padding:7px;font-size:25px}
+body[data-view=sale] #results .stockActions{display:block}
+#catalogWorkspace>.tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#catalogWorkspace>.tools button{min-height:44px;font-size:12px;padding:9px 6px;white-space:normal;overflow-wrap:anywhere}
+#quote{width:100%;padding:16px;position:static;scroll-margin-top:12px}
+#quote h2{font-size:20px}
+#quote input{font-size:16px}
+#quote .item .line{gap:8px}
+#quote .item .line button{width:44px;min-height:42px;padding:8px}
+#quote .item .line b{min-width:0;overflow-wrap:anywhere}
+#quote footer{gap:10px;min-width:0}
+#quote footer label{flex:1;line-height:1.2}
+#quote footer input{width:100px;max-width:42%}
+#quote .wide{min-height:44px}
+#mobileBasketShortcut{display:none}
+body[data-view=sale] #mobileBasketShortcut{display:flex;align-items:center;justify-content:space-between;position:fixed;bottom:max(10px,env(safe-area-inset-bottom));left:12px;right:12px;width:calc(100% - 24px);min-height:49px;padding:11px 17px;background:#152941;color:#fff;border:0;border-radius:12px;box-shadow:0 5px 24px #10243b55;z-index:8;font-size:15px}
+#mobileBasketQty{background:#ff7932;color:#181e2b;border-radius:16px;min-width:28px;padding:4px 8px;font-weight:800}
+#salesDialog .salesTitle{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+#salesDialog .salesTitle button{width:100%;min-height:44px;margin:0}
+.salesFilters{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.salesFilters input{font-size:16px;min-width:0;width:100%;padding:10px 7px}
+.salesActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.salesActions button{min-height:44px;font-size:13px;margin:0;white-space:normal}
+.salesKPIs{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.salesKPIs>div{padding:12px;min-width:0}
+.salesKPIs b{font-size:18px}
+.salesTableWrap{overflow:visible;border:none;background:transparent;max-width:100%}
+.salesTable{width:100%;min-width:0;display:block;font-size:14px}
+.salesTable>thead{display:none}
+.salesTable>tbody{display:block;width:100%}
+.salesTable>tbody>tr:not(.salesDetail){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px;padding:12px;margin:0 0 8px;border:1px solid #dce2ea;border-radius:12px;background:#fff}
+.salesTable>tbody>tr:not(.salesDetail)>td{display:block;border:0;padding:7px 0;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(1){grid-column:1/-1;font-size:13px;border-bottom:1px solid #e0e5ed}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(2)::before{content:'Date / heure'}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(3)::before{content:'Client'}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(4)::before{content:'Pièces'}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(5)::before{content:'Total'}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(6)::before{content:'Marge brute'}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(n+2):nth-child(-n+6)::before{display:block;color:#596b82;font-size:12px;font-weight:400;margin-bottom:3px}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(7){grid-column:1/-1}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(7)>button{width:100%;min-height:42px}
+.salesTable>tbody>tr:not(.salesDetail)>td[colspan]{grid-column:1/-1;text-align:center}
+.salesTable>tbody>tr.salesDetail:not([hidden]){display:block;background:#eaf1f8;border-radius:10px;padding:10px;margin:0 0 10px}
+.salesTable>tbody>tr.salesDetail>td{display:block;width:100%;padding:0;min-width:0;overflow-wrap:anywhere}
+.salesTable>tbody>tr.salesDetail[hidden]{display:none!important}
+.saleLines,.saleLines tbody,.saleLines tr,.saleLines td{display:block;width:100%;min-width:0;text-align:left;overflow-wrap:anywhere}
+.saleLines td{padding:5px 3px!important;border-bottom:0!important}
+dialog,#modal,#movement,#logbook,#initialiseDialog{width:calc(100vw - 20px);max-width:calc(100vw - 20px);padding:16px;max-height:90dvh;margin:auto;overflow:auto}
+dialog input,dialog select,dialog textarea{font-size:16px;min-width:0}
+#editor .dzgrid,#specs,#driveEditor{grid-template-columns:minmax(0,1fr)!important;gap:8px}
+#editor .line:not(:first-child){flex-wrap:wrap}
+#editor .line label{flex:1 1 100%;width:100%}
+#editor #code{flex:1;min-width:0}
+#editor #makeRef{flex:0 0 auto}
+#initialiseRows .initialiseRow{grid-template-columns:22px minmax(0,1fr) 68px;gap:8px}
+#initialiseRows input[type=number]{width:68px;min-width:0;padding:8px 4px}
+#receipt{max-width:100%;padding:15px;overflow-wrap:anywhere}
+}
+@media screen and (max-width:360px){header nav strong{font-size:20px}.workspaceNav button{font-size:12px}.dashboardHeading h1{font-size:23px}#dashboardGrid #overview,#dashboardGrid #salesPanel{padding:12px}#results .row{grid-template-columns:42px minmax(0,1fr);padding:9px;gap:7px}#results .row .pic{width:42px;height:42px}#quote{padding:12px}.salesKPIs b{font-size:16px}}
+@media print{#mobileBasketShortcut{display:none!important}}
+</style>`);
+
+// One private inventory per Supabase Auth identity. Tokens stay in memory.
+const lpUrl='https://jfyisxycvmzofbqxjjrg.supabase.co', lpKey='sb_publishable_3hAsu_mU4YsVVb72nq6Bzg_IVRUX7Yr'
+let lpSession=null,lpVersion=0
+async function lpRequest(path,body,session,method='POST'){
+ const headers={apikey:lpKey,'Content-Type':'application/json'}
+ if(session){headers.Authorization='Bearer '+session.access_token;headers.Prefer='return=representation'}
+ const response=await fetch(lpUrl+path,{method,headers,body:body?JSON.stringify(body):undefined,cache:'no-store',signal:AbortSignal.timeout(20000)})
+ if(response.status===409)throw Error('stale')
+ if(!response.ok)throw Error(response.status===401?'Session expirée. Reconnectez-vous.':'Demande refusée. Vérifiez votre e-mail et votre mot de passe.')
+ return response.status===204?null:response.json()
+}
+const lpTable='/rest/v1/lp_phone_inventory'
+async function lpWrite(parts,sale){
+ if(Date.now()>lpSession.expires_at*1000-60000){
+  lpSession=await lpRequest('/auth/v1/token?grant_type=refresh_token',{refresh_token:lpSession.refresh_token})
+ }
+ const payload={parts,sales:sale?[sale,...sales]:sales}
+ const rows=await lpRequest(lpTable+(lpVersion?'?revision=eq.'+lpVersion+'&select=revision':'?select=revision'),payload,lpSession,lpVersion?'PATCH':'POST')
+ if(rows.length!==1)throw Error('stale')
+ lpVersion=rows[0].revision
+}
+document.querySelector('header').insertAdjacentHTML('afterend',`
+<style>
+#lpBar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 4%;background:#e6edf5;font-size:13px;overflow-wrap:anywhere}
+#lpBar button{padding:8px 12px}
+#lpLogin{width:min(94vw,410px);border:0;border-radius:16px;padding:24px;color:#182537}
+#lpLogin::backdrop{background:#101f3299}
+#lpLogin form{display:grid;gap:12px}
+#lpLogin p{margin:0;line-height:1.45;font-size:14px}
+@media print{#lpBar{display:none}}
+</style>
+<div id="lpBar"><span id="lpLabel" style="flex:1">Téléphones · Stock local</span><button id="lpConnect" disabled>Connexion cloud</button><button id="lpExit" hidden>Déconnexion</button></div>
+<dialog id="lpLogin"><form id="lpForm"><strong>Louest Parts Mobile · Cloud</strong>
+<p>Stock et ventes privés par compte. Les devis restent sur cet appareil. Connexion Internet requise.</p>
+<input type="email" id="lpEmail" aria-label="E-mail" placeholder="E-mail" autocomplete="username" required>
+<input type="password" id="lpPass" aria-label="Mot de passe" autocomplete="current-password" placeholder="Mot de passe" minlength="8" required>
+<button class="primary">Se connecter</button><button value="register">Créer un compte</button>
+<p id="lpMsg" role="status"></p><button type="button" id="lpCancel">Annuler</button></form></dialog>`)
+$('lpConnect').onclick=async()=>{
+ if(busy||Object.keys(cart).length)return alert('Terminez le devis en cours avant de changer de stock.')
+ if(!lpSession){$('lpLogin').showModal();return}
+ busy=true
+ document.querySelector('main').inert=true
+ try{await lpOpen(lpSession,false)}catch{alert('Actualisation impossible. Vérifiez Internet ou reconnectez-vous.')}finally{busy=false;document.querySelector('main').inert=false}
+}
+$('lpExit').onclick=async()=>{
+ if(busy||!confirm('Revenir au stock local ? Le panier en cours sera vidé.'))return
+ busy=true
+ try{await lpRequest('/auth/v1/logout?scope=local',null,lpSession)}catch{}finally{location.reload()}
+}
+$('lpCancel').onclick=()=>{if(!busy)$('lpLogin').close()}
+$('lpLogin').oncancel=e=>{if(busy)e.preventDefault()}
+$('lpLogin').onclose=()=>{$('lpPass').value=''}
+async function lpOpen(session,first){
+ const rows=await lpRequest(lpTable+'?select=parts,sales,revision',null,session,'GET')
+ let row=rows[0]
+ if(!row&&first&&(mine.length||sales.length)&&confirm('Compte vide. Copier '+mine.length+' références et '+sales.length+' ventes locales vers '+session.user.email+' ? Annuler ouvre un stock cloud vide.')){
+  row=(await lpRequest(lpTable,{parts:mine,sales},session))[0]
+ }
+ if(row&&(!Array.isArray(row.parts)||!row.parts.every(valid)||!Array.isArray(row.sales)))throw Error('Format de stock incompatible.')
+ lpSession=session;lpVersion=row?.revision||0
+ mine=row?.parts||[];sales=row?.sales||[];ready=true
+ reset();$('client').value='';rebuild();renderSalesSummary();renderSalesHistory()
+ $('lpLabel').textContent='Cloud · '+session.user.email+' · Devis locaux'
+ $('lpConnect').textContent='Actualiser';$('lpExit').hidden=false
+ $('lpLogin').close()
+}
+$('lpForm').onsubmit=async e=>{
+ e.preventDefault()
+ if(busy)return
+ busy=true
+ const signup=e.submitter?.value==='register'
+ $('lpMsg').textContent='Connexion…'
+ try{
+ const result=await lpRequest(signup?'/auth/v1/signup?redirect_to='+encodeURIComponent(location.origin+location.pathname):'/auth/v1/token?grant_type=password',{email:$('lpEmail').value.trim(),password:$('lpPass').value})
+ if(!result.access_token){$('lpMsg').textContent='Vérifiez votre boîte e-mail pour confirmer votre compte puis revenez vous connecter.';return}
+ await lpOpen(result,true)
+ $('lpMsg').textContent=''
+ }catch(err){$('lpMsg').textContent=err.message==='stale'?'Stock déjà créé. Reconnectez-vous.':err.message}
+ finally{busy=false;$('lpPass').value=''}
+}
+start().finally(()=>$('lpConnect').disabled=false)
