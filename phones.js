@@ -763,7 +763,7 @@ openView('dashboard');
 document.body.insertAdjacentHTML('beforeend','<button id="mobileBasketShortcut" type="button" onclick="openView(\'sale\');$(\'quote\').scrollIntoView({behavior:\'smooth\',block:\'start\'})">Mon devis <span id="mobileBasketQty">0</span></button>');
 document.head.insertAdjacentHTML('beforeend',`<style>
 #mobileBasketShortcut{display:none}
-@media screen and (max-width:700px){
+@media screen and (max-width:930px){
 html{max-width:100%;-webkit-text-size-adjust:100%}
 body{max-width:100%;margin:0}
 header{width:100%}
