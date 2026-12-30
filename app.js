@@ -623,6 +623,7 @@ $('dashboardGrid').append($('overview'),$('salesPanel'));
 const oldHistory=$('salesDialog'),historyPage=document.createElement('section');historyPage.id='salesDialog';historyPage.className='historyWorkspace';
 while(oldHistory.firstChild)historyPage.append(oldHistory.firstChild);
 oldHistory.replaceWith(historyPage);
+workspace.insertAdjacentElement('afterend',historyPage);
 historyPage.querySelector('.salesTitle button').textContent='Retour au tableau de bord';historyPage.querySelector('.salesTitle button').onclick=()=>openView('dashboard');
 const catalogTitle=catalogue.querySelector('h1'),catalogIntro=catalogue.querySelector('.muted');
 let historyStarted=false;
