@@ -30,16 +30,33 @@ function rebuild(){
  $('suggestions').replaceChildren(...[...new Set(data.flatMap(p=>[p[1],...p[3].split(',').map(x=>x.trim())]))].map(s=>new Option(s,s)))
  render();calc()
 }
+function searchPart(p,term,words){
+ const fields=[p[0],p[1],cats[p[2]]].map(norm)
+ const models=p[3].split(',').map(m=>m.trim())
+ const remaining=words.filter(w=>!fields.some(f=>f.includes(w)))
+ const score=m=>norm(m)===term?3:norm(m).includes(term)?2:remaining.every(w=>norm(m).includes(w))?1:0
+ const ranked=models.map(m=>[m,score(m)]).sort((a,b)=>b[1]-a[1])
+ if(!fields.some(f=>f.includes(term))&&!ranked[0][1])return null
+ return {models:ranked.map(x=>x[0]),rank:term===fields[1]?4:ranked[0][1]}
+}
 function render(){
  const demoMode=data===demo
  $('notice').hidden=!demoMode
  $('status').textContent=demoMode?'':$('mode').value==='user'?'Pièces enregistrées sur cet appareil uniquement.':(official.length?'Catalogue Dell et pièces personnelles. Vérifiez la variante exacte du PC avant commande.':'Catalogue Dell indisponible. Seules vos pièces locales sont affichées.')
  $('filters').innerHTML=cats.map((c,i)=>!i||data.some(p=>p[2]===i)?'<button class="'+(i===filter?'active':'')+'" onclick="filter='+i+';render()">'+c+'</button>':'').join('')
  const term=norm($('q').value)
- let list=data.map((p,i)=>({p,i})).filter(({p})=>(!filter||p[2]===filter)&&[p[0],p[1],cats[p[2]],...p[3].split(',')].some(x=>norm(x).includes(term))).sort((a,b)=>a.p[4]==null?Number(b.p[4]!=null):b.p[4]==null?-1:(a.p[4]-b.p[4])*$('sort').value)
+ const words=$('q').value.split(/\s+/).map(norm).filter(Boolean)
+ const order=Number($('sort').value)
+ let list=[]
+ data.forEach((p,i)=>{
+   if(filter&&p[2]!==filter)return
+   const match=searchPart(p,term,words)
+   if(match)list.push({p,i,...match})
+ })
+ list.sort((a,b)=>(order?0:b.rank-a.rank)||Number(a.p[4]==null)-Number(b.p[4]==null)||(a.p[4]-b.p[4])*order)
  $('matches').textContent=list.length+' pièce'+(list.length===1?'':'s')
- $('results').innerHTML=list.map(({p,i})=>{
- let o=source(p),models=p[3].split(',').map(m=>m.trim()).sort((a,b)=>Number(norm(b).includes(term))-Number(norm(a).includes(term)))
+ $('results').innerHTML=list.map(({p,i,models})=>{
+ let o=source(p)
  let confirmed=!demoMode&&o&&p[3]===o.models.join(', ')&&p[2]===o.category&&p[0]===o.name
  let tag=confirmed?'<a target="_blank" rel="noopener" href="'+o.source+'">Compatibilité Dell ↗</a>':demoMode?'':'<small>Fiche personnelle · À vérifier</small>'
  let more=models.length>2?'<details><summary>Voir les '+models.length+' modèles</summary><div>'+models.map(esc).join('<br>')+'</div></details>':''
@@ -47,13 +64,35 @@ function render(){
  }).join('')||'<div class=empty>Aucune pièce trouvée. Vérifiez le modèle ou ajoutez une référence.</div>'
 }
 function change(i,d){cart[i]=(cart[i]||0)+d;if(!cart[i])delete cart[i];calc()}
+function renderMargin(valid,total){
+ let box=$('privateMargin')
+ if(!box){
+   box=document.createElement('details')
+   box.id='privateMargin'
+   box.className='tools'
+   box.style.display='block'
+   box.innerHTML='<summary style="cursor:pointer;color:#086556;font-weight:bold">Marge interne · hors impression</summary><p aria-live="polite"></p>'
+   $('records').before(box)
+ }
+ const items=Object.entries(cart)
+ box.hidden=!items.length||data===demo
+ if(box.hidden){box.style.display='none';return}
+ box.style.display='block'
+ const missing=items.filter(([i])=>data[i][5]==null).map(([i])=>data[i][1])
+ const cost=items.reduce((v,[i,k])=>v+(data[i][5]??0)*k,0)
+ const margin=total-cost-Number($('discount').value)
+ const info=box.lastChild
+ info.style.color=valid&&!missing.length&&margin<0?'#ad3022':'#42556b'
+ info.textContent=!valid?'Vérifiez les montants.':missing.length?'Prix d’achat à compléter · '+missing.join(', '):
+ 'Achats · '+money(cost)+' — Marge sur pièces après remise, hors main-d’œuvre · '+money(margin)
+}
 function calc(){
 $('printhead').textContent='Louest Parts · '+new Date().toLocaleDateString('fr-FR')+(data===demo?' — Démonstration, prix fictifs':'')
 let total=0,n=0
 $('basket').innerHTML=Object.entries(cart).map(([i,k])=>{let p=data[i];total+=p[4]*k;n+=k;return '<div class=item>'+esc(p[0])+'<br><small>'+esc(p[1])+' · '+k+' × '+money(p[4])+'</small><div class=line><button onclick="change('+i+',-1)">−</button>'+k+'<button onclick="change('+i+',1)">+</button><b class=end>'+money(p[4]*k)+'</b></div></div>'}).join('')||'<div class=empty><svg width="52" height="56" fill="none" stroke="#8093aa" stroke-width="2"><rect x="8" y="3" width="36" height="49" rx="6"/><path d="M16 15H36M16 23H36M16 31H28M25 36V47M20 41H30"/></svg>Votre devis est vide<br><small>Utilisez le bouton + pour ajouter une pièce.</small></div>'
 $('qty').textContent=n;$('count').textContent=data===demo?'Démo':n;$('sub').textContent=money(total)
 let t=total+Number($('labor').value)-Number($('discount').value),valid=t>=0&&$('labor').validity.valid&&$('discount').validity.valid
-$('sum').textContent=valid?money(t):'À corriger';$('printbtn').disabled=!valid||!n
+renderMargin(valid,total);$('sum').textContent=valid?money(t):'À corriger';$('printbtn').disabled=!valid||!n
 }
 function reset(){cart={};$('labor').value=$('discount').value=0;calc()}
 
