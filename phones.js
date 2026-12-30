@@ -997,7 +997,7 @@ async function lpEnsure(){
 
 /* One durable journal per authenticated account. No cloud write is sent until
    its complete local snapshot is committed. CAS protects against other devices. */
-let lpState=null,lpSyncing=false,lpDBPromise=null,lpConnection='online';
+let lpState=null,lpSyncing=false,lpDBPromise=null,lpConnection='online',lpConfirmedAt=0;
 function canonical(x){if(x===undefined)return undefined;if(x===null||typeof x!=='object')return JSON.stringify(x);if(Array.isArray(x))return '['+x.map(v=>canonical(v)??'null').join(',')+']';return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}'}
 const same=(a,b)=>canonical(a)===canonical(b);
 function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(36).slice(2)}
@@ -1034,11 +1034,25 @@ async function cachePut(owner,expected,value){
 }
 const snapshot=row=>({parts:row?.parts||[],sales:row?.sales||[]});
 function stateFor(row){return {stamp:uid(),revision:row?.revision||0,base:snapshot(row),current:snapshot(row),pending:false}}
+function lpBadge(kind,message,detail=''){
+ const badge=$('lpSyncBadge');badge.className='syncBadge sync-'+kind;badge.textContent=message;
+ $('lpSyncDetail').textContent=detail;
+}
+function lpSyncIndicator(state,connection,syncing,confirmed){
+ const when=confirmed?'Dernière confirmation : '+new Date(confirmed).toLocaleTimeString('fr-DZ'):'';
+ if(state?.conflict)return {kind:'error',message:'✕ Conflit de synchronisation',detail:'Opérations conservées · résolvez le conflit.'};
+ if(state?.pending)return {kind:'wait',message:'⏳ À synchroniser',detail:'Opérations locales conservées. '+when};
+ if(connection==='offline')return {kind:'wait',message:'● Hors ligne',detail:'Copie locale · '+(when||'pas encore confirmée')};
+ if(syncing||!confirmed)return {kind:'wait',message:'⏳ Vérification Cloud',detail:'Confirmation du serveur en cours.'};
+ if(!state?.revision)return {kind:'local',message:'☁ Cloud vide',detail:'Serveur accessible · aucune donnée enregistrée.'};
+ return {kind:'ok',message:'✓ Synchronisé avec le Cloud',detail:state.current.parts.length+' référence(s) · '+state.current.sales.length+' vente(s) · '+when};
+}
 function lpStatus(){
  if(!lpSession)return;
  $('lpConflict').hidden=!lpState?.conflict;
- const badge=lpState?.conflict?' · CONFLIT — opérations conservées, exportez la sauvegarde':lpState?.pending?' · Opérations locales À SYNCHRONISER (provisoires)':lpConnection==='offline'?' · Hors ligne (copie locale)':' · Synchronisé';
- $('lpLabel').textContent='Cloud · '+lpSession.user.email+badge;
+ $('lpLabel').textContent='Cloud · '+lpSession.user.email;
+ const {kind,message,detail}=lpSyncIndicator(lpState,lpConnection,lpSyncing,lpConfirmedAt);
+ lpBadge(kind,message,detail);
 }
 function mergeCloud(base,local,remote){
  // The entire transaction is rejected if the same reference changed on two devices.
@@ -1062,11 +1076,11 @@ async function remoteRow(){
 async function lpStore(next){lpState=await cachePut(lpSession.user.id,lpState,next);lpVersion=lpState.revision;return lpState}
 async function lpSync(){
  if(lpSyncing)return;
- lpSyncing=true;
+ lpSyncing=true;lpStatus();
  try{
   const row=await remoteRow(),remote=snapshot(row);
   lpConnection='online';
-  if(!lpState?.pending){if(!row&&lpState?.revision)throw Error('Stock cloud absent. Données locales conservées.');await lpStore(stateFor(row));return}
+  if(!lpState?.pending){if(!row&&lpState?.revision)throw Error('Stock cloud absent. Données locales conservées.');await lpStore(stateFor(row));lpConfirmedAt=Date.now();return}
   if(!row&&lpState.revision)throw Error('Stock cloud absent. Données locales conservées.');
   let target;
   try{target=mergeCloud(lpState.base,lpState.current,remote)}catch(e){
@@ -1081,6 +1095,7 @@ async function lpSync(){
    if(!Array.isArray(rows)||rows.length!==1||!validSnapshot(rows[0]))throw Error('stale');
    await lpStore(stateFor(rows[0]));
   }else await lpStore(stateFor(row));
+  lpConfirmedAt=Date.now();
  }catch(e){
   if(e.network){lpConnection='offline';if(!lpState)throw e}
   else if(e.message==='stale'&&lpState?.pending){lpConnection='offline'} // next poll safely retries
@@ -1109,13 +1124,14 @@ document.querySelector('header').insertAdjacentHTML('afterend',`
 <style>
 #lpBar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 4%;background:#e6edf5;font-size:13px;overflow-wrap:anywhere}
 #lpBar button{padding:8px 12px}
+#lpSyncStatus{flex:1 1 100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}.syncBadge{display:inline-flex;gap:5px;align-items:center;padding:6px 11px;border-radius:20px;font-size:13px;font-weight:750;max-width:100%;white-space:normal}.sync-ok{background:#d9f7e9;color:#086343}.sync-wait{background:#fff0ce;color:#845200}.sync-error{background:#ffe4e2;color:#9d2620}.sync-local{background:#d7e0eb;color:#394c63}#lpSyncDetail{color:#435770;font-size:12px;min-width:0;overflow-wrap:anywhere}
 #lpLogin{width:min(94vw,410px);border:0;border-radius:16px;padding:24px;color:#182537}
 #lpLogin::backdrop{background:#101f3299}
 #lpLogin form{display:grid;gap:12px}
 #lpLogin p{margin:0;line-height:1.45;font-size:14px}
 @media print{#lpBar{display:none}}
 </style>
-<div id="lpBar"><span id="lpLabel" style="flex:1">Téléphones · Stock local</span><button id="lpConnect" disabled>Connexion cloud</button><button id="lpConflict" hidden>Résoudre le conflit</button><button id="lpExit" hidden>Déconnexion</button></div>
+<div id="lpBar"><span id="lpLabel" style="flex:1">Téléphones · Stock local</span><button id="lpConnect" disabled>Connexion cloud</button><button id="lpConflict" hidden>Résoudre le conflit</button><button id="lpExit" hidden>Déconnexion</button><div id="lpSyncStatus" role="status" aria-live="polite"><span id="lpSyncBadge" class="syncBadge sync-local">● Stock local</span><small id="lpSyncDetail">Non synchronisé avec le Cloud.</small></div></div>
 <dialog id="lpLogin"><form id="lpForm"><strong>Louest Parts Mobile · Cloud</strong>
 <p>Première visite ? Cliquez sur « Créer un compte ». Compte existant ? Cliquez sur « Se connecter ». Les devis restent sur cet appareil. Connexion Internet requise.</p>
 <input type="email" id="lpEmail" aria-label="E-mail" placeholder="E-mail" autocomplete="username" required>
@@ -1147,7 +1163,7 @@ $('lpConflict').onclick=async()=>{
  busy=true;
  try{
   const row=await remoteRow();if(!row&&lpState.revision)throw Error('Stock cloud absent');
-  await lpStore(stateFor(row));mine=lpState.current.parts;sales=lpState.current.sales;rebuild();renderSalesHistory();lpStatus();
+  await lpStore(stateFor(row));lpConfirmedAt=Date.now();lpConnection='online';mine=lpState.current.parts;sales=lpState.current.sales;rebuild();renderSalesHistory();lpStatus();
  }catch(e){alert(e.message+' — Les opérations locales restent conservées.')}finally{busy=false}
 };
 $('lpCancel').onclick=()=>{if(!busy)$('lpLogin').close()}
@@ -1160,7 +1176,7 @@ async function lpOpen(session,first){
  const cached=await cacheRead(session.user.id);
  if(cached&&(!validSnapshot(cached.base)||!validSnapshot(cached.current)))throw Error('Sauvegarde locale cloud illisible. Données conservées.');
  const localParts=mine,localSales=sales;
- lpSession=session;lpState=cached;lpVersion=cached?.revision||0;
+ lpSession=session;lpState=cached;lpVersion=cached?.revision||0;lpConfirmedAt=0;lpConnection='online';lpStatus();
  try{
   if(first&&!cached){
    const row=await remoteRow();
@@ -1287,7 +1303,7 @@ async function lpBoot(){
  busy=true
  const main=document.querySelector('main')
  main.inert=true
- $('lpLabel').textContent='Connexion au cloud…'
+ $('lpLabel').textContent='Connexion au cloud…';lpBadge('wait','⏳ Vérification Cloud')
  try{
   if(cached?.user?.id&&(cached.access_token&&cached.expires_at*1000>Date.now()+60000||navigator.onLine===false)){
    try{await lpOpen({...cached,refresh_token:token},false);return}
@@ -1301,10 +1317,10 @@ async function lpBoot(){
    $('lpConnect').textContent='Connexion cloud';$('lpExit').hidden=true
    await lpRemember(null)
    await start()
-   $('lpLabel').textContent='Session expirée · Stock local'
+   $('lpLabel').textContent='Session expirée · Stock local';lpBadge('local','● Stock local','Non synchronisé avec le Cloud.')
   }else{
    lpRetry=true
-   $('lpLabel').textContent='Cloud indisponible · Session conservée'
+   $('lpLabel').textContent='Cloud indisponible · Session conservée';lpBadge('error','✕ Cloud indisponible','Session et copie locale conservées.')
    $('lpConnect').textContent='Réessayer'
    $('lpExit').hidden=false
    return
