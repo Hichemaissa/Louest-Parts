@@ -158,7 +158,7 @@ function calc(){
 $('printhead').textContent='Louest Parts · '+new Date().toLocaleDateString('fr-FR')+(data===demo?' — Démonstration, prix fictifs':'')
 let total=0,n=0
 $('basket').innerHTML=Object.entries(cart).map(([i,k])=>{let p=data[i];total+=p[4]*k;n+=k;return '<div class=item>'+esc(p[0])+'<br><small>'+esc(p[1])+' · '+k+' × '+money(p[4])+'</small><div class=line><button onclick="change('+i+',-1)">−</button>'+k+'<button onclick="change('+i+',1)">+</button><b class=end>'+money(p[4]*k)+'</b></div></div>'}).join('')||'<div class=empty><svg width="52" height="56" fill="none" stroke="#8093aa" stroke-width="2"><rect x="8" y="3" width="36" height="49" rx="6"/><path d="M16 15H36M16 23H36M16 31H28M25 36V47M20 41H30"/></svg>Votre devis est vide<br><small>Utilisez le bouton + pour ajouter une pièce.</small></div>'
-$('qty').textContent=n;$('count').textContent=data===demo?'Démo':n;$('sub').textContent=money(total)
+$('qty').textContent=n;if($('mobileBasketQty'))$('mobileBasketQty').textContent=n;$('count').textContent=data===demo?'Démo':n;$('sub').textContent=money(total)
 let t=total+Number($('labor').value)-Number($('discount').value),valid=t>=0&&$('labor').validity.valid&&$('discount').validity.valid
 renderMargin(valid,total);$('sum').textContent=valid?money(t):'À corriger';$('printbtn').disabled=!valid||!n
 }
@@ -667,9 +667,130 @@ body[data-view=sale] #catalogWorkspace>.tools,body[data-view=sale] #results .edi
 body[data-view=sale] #results .stockActions{font-size:13px}
 .historyWorkspace#salesDialog{position:static;width:100%;max-height:none;overflow:visible;padding:28px 4% 60px;border:none;background:transparent;box-shadow:none}
 .historyWorkspace .salesTableWrap{max-height:none}
-body.review #dashboardWorkspace,body.review .historyWorkspace{display:none!important}
+body.review #dashboardWorkspace,body.review .historyWorkspace,body.review #mobileBasketShortcut{display:none!important}
 @media(max-width:760px){#dashboardGrid,.dashboardShortcuts{grid-template-columns:1fr}.workspaceNav{padding-bottom:10px}.workspaceNav button{padding:9px 10px;font-size:13px}.dashboardHeading{align-items:flex-start;flex-wrap:wrap}.dashboardHeading h1{font-size:26px}.dashboardHeading button{white-space:normal}.historyWorkspace#salesDialog{padding:18px 4% 40px}}
 @media print{#dashboardWorkspace,.historyWorkspace,.workspaceNav{display:none!important}}
 </style>`);
 openView('dashboard');
+// Touch-first small-screen layout. All desktop views and data stay unchanged.
+document.body.insertAdjacentHTML('beforeend','<button id="mobileBasketShortcut" type="button" onclick="openView(\'sale\');$(\'quote\').scrollIntoView({behavior:\'smooth\',block:\'start\'})">Mon devis <span id="mobileBasketQty">0</span></button>');
+document.head.insertAdjacentHTML('beforeend',`<style>
+#mobileBasketShortcut{display:none}
+@media screen and (max-width:700px){
+html{max-width:100%;-webkit-text-size-adjust:100%}
+body{max-width:100%;margin:0}
+header{width:100%}
+body[data-view] header nav{display:grid;grid-template-columns:30px minmax(0,1fr) minmax(0,1fr);gap:8px;height:auto;max-width:100%;padding:12px 14px 8px}
+header nav svg{width:28px;height:32px;grid-column:1;grid-row:1}
+header nav strong{grid-column:2/4;grid-row:1;font-size:23px;line-height:1.2;letter-spacing:-.6px}
+header nav button{min-height:42px;font-size:13px;padding:9px 8px;white-space:normal;overflow-wrap:anywhere;margin:0}
+header nav button.primary{grid-column:1/3;grid-row:2}
+header nav button:last-child{grid-column:3;grid-row:2}
+.workspaceNav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:6px 14px 12px;gap:7px;overflow:visible;width:100%}
+.workspaceNav button{min-height:44px;font-size:13px;line-height:1.2;padding:9px 7px;white-space:normal;text-align:center}
+#dashboardWorkspace,.historyWorkspace#salesDialog,#appWorkspace{width:100%;max-width:100%;padding:18px 12px 80px;margin:0}
+#appWorkspace{grid-template-columns:minmax(0,1fr)!important;gap:18px}
+#catalogWorkspace,#dashboardWorkspace,#quote,#dashboardGrid,#salesPanel,#overview,#results{min-width:0;max-width:100%}
+h1{font-size:24px;line-height:1.2;overflow-wrap:anywhere}
+.dashboardHeading{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.dashboardHeading button{width:100%;min-height:44px}
+#dashboardGrid,.dashboardShortcuts{grid-template-columns:minmax(0,1fr);gap:12px}
+#dashboardGrid #overview,#dashboardGrid #salesPanel{padding:16px}
+#dashboardGrid #overview div{gap:10px}
+#dashboardGrid #overview div b{font-size:23px}
+.saleNumbers{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.saleNumbers span{font-size:12px;overflow-wrap:anywhere}
+.saleNumbers b{font-size:19px;line-height:1.2;overflow-wrap:anywhere}
+#salesHistory{width:100%;min-height:44px}
+.dashboardShortcuts button{min-height:72px;padding:14px}
+.search{margin:16px 0 12px;padding:6px 8px;min-width:0}
+.search input{min-width:0;font-size:16px;padding:10px 5px}
+.search svg{flex:0 0 23px}
+.filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:12px}
+.filters button{min-height:42px;justify-content:flex-start;text-align:left;border-radius:10px;padding:8px 10px;white-space:normal;font-size:13px;overflow-wrap:anywhere}
+.filters .drives{grid-column:1/-1;grid-template-columns:repeat(2,minmax(0,1fr));margin:3px 0 0;padding:10px}
+.stocknav{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.stocknav select{grid-column:1/-1;width:100%;min-height:44px;font-size:16px}
+.stocknav button{min-height:44px;font-size:13px;padding:9px 7px;white-space:normal;overflow-wrap:anywhere}
+#catalogWorkspace>.line{display:flex;flex-wrap:wrap;gap:8px}
+#sort{max-width:100%;min-height:40px;font-size:14px;padding:8px}
+#results{border:none;background:transparent;box-shadow:none;overflow:visible}
+#results .row{display:grid;grid-template-columns:52px minmax(0,1fr);gap:9px;position:relative;background:#fff;border:1px solid #e0e5ed!important;border-radius:13px;margin:0 0 10px;padding:12px;min-width:0;box-shadow:0 2px 10px #18253708}
+#results .row .pic{width:52px;height:52px;grid-column:1;grid-row:1}
+#results .row .info{grid-column:2;grid-row:1;min-width:0;width:auto;overflow-wrap:anywhere}
+#results .row .info>b{font-size:15px;line-height:1.3}
+#results .row .info small{font-size:12px}
+#results .row .ref{font-size:12px}
+#results .row .price{grid-column:1/-1;grid-row:auto;justify-self:end;font-size:17px;margin:0}
+#results .row>.edit{grid-column:1/-1;margin:0;min-height:42px;border:1px solid #dce2ea;border-radius:9px;width:100%;text-align:center}
+#results .row>.primary{grid-column:1/-1;min-height:44px}
+#results .stockActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:10px}
+#results .stockActions strong{grid-column:1/-1;font-size:13px;letter-spacing:0}
+#results .stockActions button{white-space:normal;font-size:12px;min-height:40px;padding:7px 4px;overflow-wrap:anywhere}
+#results .stockActions button.primary{grid-column:1/-1}
+body[data-view=sale] #results .row{grid-template-columns:minmax(0,1fr) 54px;align-items:center}
+body[data-view=sale] #results .row .pic{display:none}
+body[data-view=sale] #results .row .info{grid-column:1/-1;grid-row:1}
+body[data-view=sale] #results .row .price{grid-column:1;grid-row:2;justify-self:start}
+body[data-view=sale] #results .row .add{grid-column:2;grid-row:2;min-height:44px;width:54px;padding:7px;font-size:25px}
+body[data-view=sale] #results .stockActions{display:block}
+#catalogWorkspace>.tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#catalogWorkspace>.tools button{min-height:44px;font-size:12px;padding:9px 6px;white-space:normal;overflow-wrap:anywhere}
+#quote{width:100%;padding:16px;position:static;scroll-margin-top:12px}
+#quote h2{font-size:20px}
+#quote input{font-size:16px}
+#quote .item .line{gap:8px}
+#quote .item .line button{width:44px;min-height:42px;padding:8px}
+#quote .item .line b{min-width:0;overflow-wrap:anywhere}
+#quote footer{gap:10px;min-width:0}
+#quote footer label{flex:1;line-height:1.2}
+#quote footer input{width:100px;max-width:42%}
+#quote .wide{min-height:44px}
+#mobileBasketShortcut{display:none}
+body[data-view=sale] #mobileBasketShortcut{display:flex;align-items:center;justify-content:space-between;position:fixed;bottom:max(10px,env(safe-area-inset-bottom));left:12px;right:12px;width:calc(100% - 24px);min-height:49px;padding:11px 17px;background:#152941;color:#fff;border:0;border-radius:12px;box-shadow:0 5px 24px #10243b55;z-index:8;font-size:15px}
+#mobileBasketQty{background:#ff7932;color:#181e2b;border-radius:16px;min-width:28px;padding:4px 8px;font-weight:800}
+#salesDialog .salesTitle{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+#salesDialog .salesTitle button{width:100%;min-height:44px;margin:0}
+.salesFilters{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.salesFilters input{font-size:16px;min-width:0;width:100%;padding:10px 7px}
+.salesActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.salesActions button{min-height:44px;font-size:13px;margin:0;white-space:normal}
+.salesKPIs{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.salesKPIs>div{padding:12px;min-width:0}
+.salesKPIs b{font-size:18px}
+.salesTableWrap{overflow:visible;border:none;background:transparent;max-width:100%}
+.salesTable{width:100%;min-width:0;display:block;font-size:14px}
+.salesTable>thead{display:none}
+.salesTable>tbody{display:block;width:100%}
+.salesTable>tbody>tr:not(.salesDetail){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px;padding:12px;margin:0 0 8px;border:1px solid #dce2ea;border-radius:12px;background:#fff}
+.salesTable>tbody>tr:not(.salesDetail)>td{display:block;border:0;padding:7px 0;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(1){grid-column:1/-1;font-size:13px;border-bottom:1px solid #e0e5ed}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(2)::before{content:'Date / heure'}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(3)::before{content:'Client'}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(4)::before{content:'Pièces'}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(5)::before{content:'Total'}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(6)::before{content:'Marge brute'}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(n+2):nth-child(-n+6)::before{display:block;color:#596b82;font-size:12px;font-weight:400;margin-bottom:3px}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(7){grid-column:1/-1}
+.salesTable>tbody>tr:not(.salesDetail)>td:nth-child(7)>button{width:100%;min-height:42px}
+.salesTable>tbody>tr:not(.salesDetail)>td[colspan]{grid-column:1/-1;text-align:center}
+.salesTable>tbody>tr.salesDetail:not([hidden]){display:block;background:#eaf1f8;border-radius:10px;padding:10px;margin:0 0 10px}
+.salesTable>tbody>tr.salesDetail>td{display:block;width:100%;padding:0;min-width:0;overflow-wrap:anywhere}
+.salesTable>tbody>tr.salesDetail[hidden]{display:none!important}
+.saleLines,.saleLines tbody,.saleLines tr,.saleLines td{display:block;width:100%;min-width:0;text-align:left;overflow-wrap:anywhere}
+.saleLines td{padding:5px 3px!important;border-bottom:0!important}
+dialog,#modal,#movement,#logbook,#initialiseDialog{width:calc(100vw - 20px);max-width:calc(100vw - 20px);padding:16px;max-height:90dvh;margin:auto;overflow:auto}
+dialog input,dialog select,dialog textarea{font-size:16px;min-width:0}
+#editor .dzgrid,#specs,#driveEditor{grid-template-columns:minmax(0,1fr)!important;gap:8px}
+#editor .line:not(:first-child){flex-wrap:wrap}
+#editor .line label{flex:1 1 100%;width:100%}
+#editor #code{flex:1;min-width:0}
+#editor #makeRef{flex:0 0 auto}
+#initialiseRows .initialiseRow{grid-template-columns:22px minmax(0,1fr) 68px;gap:8px}
+#initialiseRows input[type=number]{width:68px;min-width:0;padding:8px 4px}
+#receipt{max-width:100%;padding:15px;overflow-wrap:anywhere}
+}
+@media screen and (max-width:360px){header nav strong{font-size:20px}.workspaceNav button{font-size:12px}.dashboardHeading h1{font-size:23px}#dashboardGrid #overview,#dashboardGrid #salesPanel{padding:12px}#results .row{grid-template-columns:42px minmax(0,1fr);padding:9px;gap:7px}#results .row .pic{width:42px;height:42px}#quote{padding:12px}.salesKPIs b{font-size:16px}}
+@media print{#mobileBasketShortcut{display:none!important}}
+</style>`);
 start()
