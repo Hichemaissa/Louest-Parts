@@ -1486,4 +1486,207 @@ $('fastParts').onkeydown=e=>{
   else e.target.nextElementSibling?.focus()
  }
 }
+
+// Supplier lists: extract text locally and review before any stock write.
+async function priceReader(){
+ if(window.lpPriceReader)return window.lpPriceReader
+ async function moduleFile(name,hash){
+  const url='https://cdn.jsdelivr.net/npm/pdfjs-dist@5.6.205/legacy/build/'+name+'.min.mjs'
+  const res=await fetch(url,{integrity:'sha384-'+hash,credentials:'omit',referrerPolicy:'no-referrer'})
+  if(!res.ok)throw Error('PDF.js')
+  const file=URL.createObjectURL(new Blob([await res.arrayBuffer()],{type:'text/javascript'}))
+  try{return await import(file)}finally{URL.revokeObjectURL(file)}
+ }
+ const [api,worker]=await Promise.all([moduleFile('pdf','6zU5bB1wEqUZzeK01BDZ2dc5AOrAbcMxbx0gu7x6eWz9+hNR0VYhfWaI/AkN+F++'),moduleFile('pdf.worker','QGrM6l+AboyGtbJadvQyoqHfn1ZWsw9wVXdUeqpGwaUGgXwageydCHusHcD4no2i')])
+ window.pdfjsWorker=worker
+ return window.lpPriceReader=api
+}
+async function supplierText(api,bytes){
+ const task=api.getDocument({data:bytes,isEvalSupported:false,useWorkerFetch:false,disableFontFace:true})
+ task.onPassword=()=>task.destroy()
+ const lines=[]
+ try{
+  const pdf=await task.promise
+  if(pdf.numPages>150)throw Error('Limite de 150 pages.')
+  for(let n=1;n<=pdf.numPages;n++){
+   const page=await pdf.getPage(n),content=await page.getTextContent()
+   const items=content.items.filter(x=>x.str?.trim()).sort((a,b)=>b.transform[5]-a.transform[5])
+   const groups=[]
+   for(const item of items){
+    let row=groups.at(-1)
+    if(!row||Math.abs(row.y-item.transform[5])>2.5){row={y:item.transform[5],items:[]};groups.push(row)}
+    row.items.push(item)
+   }
+   for(const row of groups)lines.push(row.items.sort((a,b)=>a.transform[4]-b.transform[4]).map(x=>x.str.trim()).join(' '))
+   page.cleanup()
+  }
+  return lines.join('\n')
+ }finally{await task.destroy()}
+}
+function tariffRows(text){
+ const rules=[[14,/vitre arriere|cache dos/],[7,/vitre tactile/],[11,/nappe|flex/],[2,/connecteur|carte de charge|port usb/],[3,/batter|بطارية/],[4,/chargeur|شاحن/],[5,/camera|selfie|كاميرا/],[8,/carte mere/],[9,/haut.parleur|speaker/],[10,/microphone/],[13,/coque|كوك/],[1,/ecran|afficheur|display|screen|oled|lcd|شاشة/],[12,/chassis/],[15,/cable|accessoire/]]
+ let context=0,make="",dual=false,quantities=false
+ const rows=[]
+ for(const raw of text.split(/\r?\n/)){
+  const line=raw.trim().replace(/[\u00a0\u202f]/g,' ')
+  const label=line.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+  if(/achat|vente|designation|prix unitaire/.test(label)&&!/\d$/.test(label)){
+   dual=/achat.*vente/.test(label)
+   quantities=dual&&/(?:quantite|qte).*achat.*vente/.test(label)
+   continue
+  }
+  if(!/\d/.test(line)){
+   const heading=line.match(/\b(Samsung|Oppo|Apple|Huawei|Xiaomi|Redmi|Realme|Honor|Infinix|Vivo|Tecno|Motorola|Nokia)\b/i)
+   if(heading){make=heading[0];context=0}
+   context=rules.find(([,re])=>re.test(label))?.[0]||context
+   continue
+  }
+  const trio=quantities&&line.match(/^(.+?)\s+(\d+)\s+(\d+)\s+(\d+)$/)
+  const pair=trio?[line,trio[1],trio[3],trio[4]]:dual&&!quantities&&line.match(/^(.+?)\s+(\d+)(?:\s*DA)?\s+(\d+)(?:\s*DA)?$/i)
+  const match=pair||line.match(/^(.+?)[\s;|]+(\d{1,3}(?:[ .]\d{3})+|\d+)(?:[,.]00)?\s*(DA|DZD|دج)?$/i)
+  if(!match||/^(?:total|sous.total|page|tva|remise)\b/i.test(line))continue
+  const name=match[1].trim(),plain=name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
+  const family=rules.find(([,re])=>re.test(plain))?.[0]||context
+  const brand=name.match(/\b(Samsung|Oppo|Apple|Huawei|Xiaomi|Redmi|Realme|Honor|Infinix|Vivo|Tecno|Motorola|Nokia)\b/i)?.[0]||make
+  const ref=name.match(/^(?:Ref[.: ]+)?([A-Z0-9]+[-_/][A-Z0-9_/-]+|GH\d{7}[A-Z]|\d{4,})\s/i)?.[1]||''
+  const model=(ref?name.slice(name.indexOf(ref)+ref.length):name).match(/\b(?:Galaxy\s+)?(?:[ASMF]\d{2,3}|Note\s*\d+|iPhone\s*\d+)(?:\s*(?:Ultra|Plus|Pro Max|Pro|FE|[45]G))?\b/i)?.[0]||''
+  const ambiguous=!dual&&/\s\d{2,}\s*(?:DA|DZD|دج)?$/i.test(name)
+  rows.push({line,qty:trio?Number(trio[2]):0,name,ref,sell:pair?Number(pair[3]):"",brand,model:model?[brand,model].filter(Boolean).join(' '):'',family,buy:ambiguous||dual&&!pair?"":Number(match[2].replace(/[ .]/g,''))})
+ }
+ return rows
+}
+function tariffPart(row){
+ const {name,ref,brand,model,family,buy,sell}=row
+ const qty=row.qty
+ const p=[name,ref,family,model,sell,buy,qty,0,qty?[[Date.now(),qty,"Stock initial PDF"]]:[],null,{details:brand?{Marque:brand}:{},checked:[]}]
+ if(buy===''||sell==='')throw Error('Complétez les prix achat et vente après vérification de la ligne.')
+ if(!ref||!name||!family||!valid(p)||model&&partAsModel(model,true)||phoneRefs.has(norm(ref))&&phoneRefs.get(norm(ref))[0]!==family)throw Error('Vérifiez la famille, la référence, les prix et le modèle : '+name)
+ return p
+}
+catalogIntro.insertAdjacentHTML('afterend','<button id="tariffOpen" type="button" class="primary" style="margin:12px 0">＋ Importer un PDF de prix</button>')
+document.body.insertAdjacentHTML('beforeend',`
+<style>
+body:not([data-view=stock]) #tariffOpen{display:none!important}
+#tariffDialog{width:min(1150px,96vw);max-width:96vw;max-height:92dvh;overflow:auto;padding:18px}
+#tariffDialog summary{cursor:pointer;padding:10px 0}
+#tariffList{display:grid;gap:12px;margin:14px 0}
+#tariffList article{border:1px solid #cfdde4;border-radius:12px;padding:12px;overflow-wrap:anywhere}
+#tariffList article:has(:checked){border-color:#087663;background:#f2faf7}
+#tariffList input[type=checkbox]{width:20px;height:20px;vertical-align:middle}
+.tariffGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(185px,100%),1fr));gap:10px;margin:10px 0}
+.tariffGrid label{min-width:0;margin:0}
+#tariffDialog textarea{width:100%;min-height:115px}
+#tariffDialog .line{flex-wrap:wrap}
+#tariffList small{color:#92420b}
+</style>
+<dialog id="tariffDialog" aria-labelledby="tariffHeading">
+<div class="line"><h2 id="tariffHeading">Importer un tarif PDF</h2><button class="end" id="tariffClose">Fermer</button></div>
+<p>PDF avec texte · 15 Mo maximum. Lecture locale, connexion requise pour charger le lecteur. Vérifiez chaque ligne avant de l’ajouter.</p>
+<label>Liste de prix du fournisseur<input id="tariffFile" type="file" accept=".pdf,application/pdf"></label>
+<details id="tariffDetails"><summary>Texte extrait ou saisie manuelle</summary>
+<textarea id="tariffText" placeholder="BAT-A36 Batterie Samsung Galaxy A36 5G  2500 DA"></textarea>
+<button id="tariffParse">Analyser le texte</button></details>
+<p>Un prix seul est proposé comme prix d’achat en DA. Pour deux prix, indiquez Achat puis Vente dans l’en-tête. Quantité par défaut : 0. Colonne facultative Quantité avant Achat et Vente. Aucune fiche existante remplacée.</p>
+<div class="line"><label>Majoration (%) <input id="tariffRate" type="number" min="0" max="10000" placeholder="Ex. 25"></label><button id="tariffApply">Calculer les prix de vente manquants</button></div>
+<p id="tariffStatus" role="status"></p>
+<div class="line"><button id="tariffCheck">Sélectionner les lignes complètes</button><button id="tariffNone">Désélectionner</button><button class="primary" id="tariffSave">Ajouter la sélection</button></div>
+<div id="tariffList"></div></dialog>`)
+let tariffBusy=false
+$('tariffOpen').onclick=()=>{if(!ready||busy)return alert('Stock en chargement. Réessayez.');$('tariffDialog').showModal()}
+$('tariffClose').onclick=()=>$('tariffDialog').close()
+function tariffReview(){
+ const rows=tariffRows($('tariffText').value)
+ const box=$('tariffList');box.replaceChildren()
+ if(!rows.length||rows.length>500){
+  $('tariffDetails').open=true
+  $('tariffStatus').textContent=rows.length?'Plus de 500 lignes. Scindez le texte en plusieurs lots.':'Aucune ligne de prix reconnue. Pour un scan, collez le texte ou utilisez un PDF avec texte.'
+  return
+ }
+ const seen=new Set(mine.map(key))
+ for(const row of rows)if(row.ref)seen.add(norm(row.ref))
+ let serial=1
+ for(const row of rows){
+  const auto=!row.ref
+  if(auto){while(seen.has(norm('PDF-'+serial)))serial++;row.ref='PDF-'+serial++;seen.add(norm(row.ref))}
+  const card=document.createElement('article')
+  card.innerHTML='<label><input type="checkbox"> '+esc(row.line)+'</label><div class="tariffGrid"></div><small></small>'
+  const grid=card.querySelector('div')
+  for(const [id,label] of Object.entries({ref:'Référence'+(auto?' proposée':''),name:'Désignation',family:'Famille',brand:'Marque',model:'Modèle à vérifier',qty:'Quantité initiale',buy:'Achat (DA)',sell:'Vente (DA)'})){
+   const field=document.createElement('label');field.textContent=label
+   const input=document.createElement(id==='family'?'select':'input')
+   if(id==='family')cats.forEach((name,i)=>input.add(new Option(i?name:'Choisir…',i)))
+   if(id==='buy'||id==='sell'||id==='qty'){input.type='number';input.min=0;input.max=999999999}
+   input.dataset.field=id;input.value=row[id];field.append(input);grid.append(field)
+  }
+  box.append(card)
+ }
+ tariffValidate()
+}
+function tariffValidate(){
+ const refs=new Set(mine.map(key)),names=new Set(mine.map(p=>norm(p[0]))),picked=[]
+ let count=0,blocked=0
+ for(const card of $('tariffList').children){
+  count++
+  const row={}
+  for(const input of card.querySelectorAll('[data-field]')){
+   const id=input.dataset.field,v=input.value.trim()
+   row[id]=['buy','sell','family','qty'].includes(id)&&v!==''?Number(v):v
+  }
+  const check=card.querySelector('input'),msg=card.querySelector('small')
+  try{
+   if(refs.has(norm(row.ref)))throw Error('Référence existante ou répétée. Vérifiez la fiche.')
+   if(names.has(norm(row.name)))throw Error('Désignation déjà présente. Précisez la variante.')
+   const p=tariffPart(row)
+   refs.add(key(p));names.add(norm(row.name))
+   check.disabled=false
+   msg.textContent=row.sell<row.buy?'Attention : vente à perte.':!row.sell||!row.buy?'Attention : prix nul.':'Compatibilité à vérifier · Stock initial '+row.qty
+   if(check.checked)picked.push(p)
+  }catch(e){check.checked=false;check.disabled=true;msg.textContent=e.message;blocked++}
+ }
+ $('tariffStatus').textContent=count+' proposition(s) · '+blocked+' à corriger · '+picked.length+' sélectionnée(s). Comparez avec le PDF original.'
+ return picked
+}
+$('tariffList').oninput=tariffValidate
+$('tariffParse').onclick=tariffReview
+$('tariffCheck').onclick=()=>{tariffValidate();for(const c of $('tariffList').querySelectorAll('input[type=checkbox]:enabled'))c.checked=true;tariffValidate()}
+$('tariffNone').onclick=()=>{for(const c of $('tariffList').querySelectorAll('input[type=checkbox]'))c.checked=false;tariffValidate()}
+$('tariffApply').onclick=()=>{
+ const rate=$('tariffRate')
+ if(!rate.value||!rate.checkValidity())return alert('Indiquez une majoration valide.')
+ for(const card of $('tariffList').children){
+  const buy=card.querySelector('[data-field=buy]'),sell=card.querySelector('[data-field=sell]')
+  if(buy.value&&!sell.value)sell.value=Math.round(Number(buy.value)*(1+Number(rate.value)/100))
+ }
+ tariffValidate()
+}
+$('tariffFile').onchange=async e=>{
+ const file=e.target.files[0];if(!file||tariffBusy)return
+ e.target.value='';$('tariffText').value='';$('tariffList').replaceChildren()
+ if(file.size>15*1024*1024)return $('tariffStatus').textContent='Fichier trop volumineux (15 Mo maximum).'
+ tariffBusy=true;$('tariffStatus').textContent='Lecture du PDF…'
+ $('tariffParse').disabled=$('tariffFile').disabled=true
+ try{
+  const api=await priceReader()
+  $('tariffText').value=await supplierText(api,new Uint8Array(await file.arrayBuffer()))
+  tariffReview()
+ }catch(err){
+  $('tariffStatus').textContent='Lecture impossible. Vérifiez la connexion et utilisez un PDF texte non protégé de 150 pages maximum, ou collez les lignes.'
+  $('tariffDetails').open=true
+ }finally{tariffBusy=false;$('tariffParse').disabled=$('tariffFile').disabled=false}
+}
+$('tariffSave').onclick=async()=>{
+ if(tariffBusy||busy||!ready)return alert('Traitement en cours ou stockage indisponible.')
+ const rows=tariffValidate()
+ if(!rows.length)return alert('Sélectionnez les lignes à ajouter.')
+ if(!confirm('Ajouter '+rows.length+' références avec ces prix et '+rows.reduce((n,p)=>n+p[6],0)+' unités en stock initial ?'))return
+ tariffBusy=true;$('tariffSave').disabled=true
+ try{
+  if(await save([...mine,...rows])){
+   $('tariffDialog').close();$('tariffText').value='';$('tariffList').replaceChildren()
+   $('tariffStatus').textContent=''
+   alert(rows.length+' référence(s) ajoutée(s).')
+  }
+ }finally{tariffBusy=false;$('tariffSave').disabled=false}
+}
+
 lpBoot().finally(()=>$('lpConnect').disabled=false)
