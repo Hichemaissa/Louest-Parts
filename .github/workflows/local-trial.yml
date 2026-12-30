@@ -1,0 +1,53 @@
+name: Build Louest Parts Local Trial
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'trial/**'
+      - '.github/workflows/local-trial.yml'
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test offline trial and signed licences
+        run: node trial/license.test.cjs
+      - name: Prepare local demonstration edition
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory desktop
+          Copy-Item index.html,phones.js,lp-192.png desktop
+          Copy-Item trial/main.cjs,trial/preload.cjs,trial/license.cjs desktop
+          node trial/prepare.cjs desktop/phones.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location desktop
+          '{"name":"louest-parts-local","version":"1.0.0","main":"main.cjs","description":"Louest Parts local edition","author":"Louest Tech"}' | Set-Content -Encoding utf8 package.json
+          npm install --save-dev electron@35 electron-builder@26
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Smoke test first launch, stock and expiry
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $electron = (Resolve-Path 'node_modules/electron/dist/electron.exe').Path
+          $process = Start-Process -FilePath $electron -ArgumentList '.', '--lp-trial-smoke' -PassThru -Wait -RedirectStandardOutput 'smoke.log' -RedirectStandardError 'smoke-errors.log'
+          Get-Content smoke.log
+          Get-Content smoke-errors.log
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          if (-not (Select-String -Path smoke.log -Pattern 'TRIAL WINDOWS SMOKE PASSED' -Quiet)) { throw 'Smoke test did not complete' }
+      - name: Build separate offline installer
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          npx electron-builder --win nsis --x64 --config.productName="Louest Parts Local" --config.appId=com.louest.parts.local --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Louest-Parts-Local-30min-Windows
+          path: desktop/dist/*.exe
+          if-no-files-found: error
