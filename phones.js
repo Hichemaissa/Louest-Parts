@@ -470,7 +470,6 @@ function previewPurchase(){
  $('entryMargin').textContent=margin==null?'—':money(margin)
  $('entryMargin').style.color=margin<0?'#ad3021':'inherit'
 }
-for(const id of ['units','entryBuy','entrySell'])$(id).addEventListener('input',previewPurchase)
 function moveStock(i,d){
  const item=data[i];if(!ready||!item)return alert('Stock indisponible.');
  moving=key(item);sign=d;
@@ -488,6 +487,7 @@ function moveStock(i,d){
  $('journal').innerHTML=[...(Array.isArray(item[8])?item[8]:[])].reverse().map(([date,delta,note])=>'<div>'+new Date(date).toLocaleString('fr-FR')+' · <b>'+(delta>0?'+':'')+delta+'</b> '+esc(note)+'</div>').join('')||'Aucun mouvement.'
  $('movement').showModal()
 }
+for(const id of ['units','entryBuy','entrySell'])$(id).addEventListener('input',previewPurchase)
 let movingBusy=false;
 $('moveForm').onsubmit=async e=>{
  e.preventDefault();
