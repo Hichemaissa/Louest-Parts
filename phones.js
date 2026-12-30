@@ -1050,6 +1050,7 @@ function lpSyncIndicator(state,connection,syncing,confirmed){
 function lpStatus(){
  if(!lpSession)return;
  $('lpConflict').hidden=!lpState?.conflict;
+ $('lpLocalImport').hidden=false;
  $('lpLabel').textContent='Cloud · '+lpSession.user.email;
  const {kind,message,detail}=lpSyncIndicator(lpState,lpConnection,lpSyncing,lpConfirmedAt);
  lpBadge(kind,message,detail);
@@ -1131,7 +1132,7 @@ document.querySelector('header').insertAdjacentHTML('afterend',`
 #lpLogin p{margin:0;line-height:1.45;font-size:14px}
 @media print{#lpBar{display:none}}
 </style>
-<div id="lpBar"><span id="lpLabel" style="flex:1">Téléphones · Stock local</span><button id="lpConnect" disabled>Connexion cloud</button><button id="lpConflict" hidden>Résoudre le conflit</button><button id="lpExit" hidden>Déconnexion</button><div id="lpSyncStatus" role="status" aria-live="polite"><span id="lpSyncBadge" class="syncBadge sync-local">● Stock local</span><small id="lpSyncDetail">Non synchronisé avec le Cloud.</small></div></div>
+<div id="lpBar"><span id="lpLabel" style="flex:1">Téléphones · Stock local</span><button id="lpConnect" disabled>Connexion cloud</button><button id="lpConflict" hidden>Résoudre le conflit</button><button id="lpExit" hidden>Déconnexion</button><button id="lpLocalImport" hidden>Importer le stock local</button><div id="lpSyncStatus" role="status" aria-live="polite"><span id="lpSyncBadge" class="syncBadge sync-local">● Stock local</span><small id="lpSyncDetail">Non synchronisé avec le Cloud.</small></div></div>
 <dialog id="lpLogin"><form id="lpForm"><strong>Louest Parts Mobile · Cloud</strong>
 <p>Première visite ? Cliquez sur « Créer un compte ». Compte existant ? Cliquez sur « Se connecter ». Les devis restent sur cet appareil. Connexion Internet requise.</p>
 <input type="email" id="lpEmail" aria-label="E-mail" placeholder="E-mail" autocomplete="username" required>
@@ -1145,6 +1146,52 @@ $('lpConnect').onclick=async()=>{
  busy=true
  document.querySelector('main').inert=true
  try{await lpRead();mine=lpState.current.parts;sales=lpState.current.sales;rebuild();renderSalesHistory();lpStatus()}catch(e){alert(e.message||'Actualisation impossible. Les données locales sont conservées.')}finally{busy=false;document.querySelector('main').inert=false}
+}
+// Read the independent local catalogue without switching the active Cloud account.
+async function readLocalCatalogueForCloud(){
+ let parts;
+ if(window.lpDesktopStorage?.read){
+  const native=await window.lpDesktopStorage.read();
+  if(native!=null){if(!Array.isArray(native.parts))throw Error('Stock Windows illisible.');parts=native.parts}
+ }
+ if(parts===undefined){
+  const database=await new Promise((resolve,reject)=>{
+   const req=indexedDB.open('LouestPhoneParts',1);
+   req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('local'))req.result.createObjectStore('local')};
+   req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error('Stock local bloqué.'));
+  });
+  try{
+   parts=await new Promise((resolve,reject)=>{
+    const tx=database.transaction('local','readonly'),req=tx.objectStore('local').get('parts');
+    tx.oncomplete=()=>resolve(req.result);tx.onabort=()=>reject(tx.error);tx.onerror=()=>reject(tx.error);
+   });
+  }finally{database.close()}
+  if(parts===undefined)parts=JSON.parse(localStorage.getItem('lp.phone.parts')||'[]');
+ }
+ if(!Array.isArray(parts)||!parts.every(valid)||new Set(parts.map(key)).size!==parts.length)throw Error('Stock local invalide. Exportez une sauvegarde depuis le stock local.');
+ return parts;
+}
+function planLocalCatalogue(cloud,local){
+ const current=new Map(cloud.map(p=>[key(p),p])),missing=[],existing=[],barcodes=new Set(cloud.map(p=>infoOf(p)['Code-barres']?.trim().toLowerCase()).filter(Boolean)),barcodeConflicts=[];
+ for(const part of local){const barcode=infoOf(part)['Code-barres']?.trim().toLowerCase();if(current.has(key(part)))existing.push(part);else if(barcode&&barcodes.has(barcode))barcodeConflicts.push(part);else {missing.push(part);if(barcode)barcodes.add(barcode)}}
+ return {parts:[...cloud,...missing],missing,existing,barcodeConflicts};
+}
+$('lpLocalImport').onclick=async()=>{
+ if(!lpSession||!ready||busy||lpSyncing||Object.keys(cart).length)return alert('Terminez les opérations en cours avant de transférer le stock.');
+ if(lpState?.pending||lpState?.conflict||navigator.onLine===false)return alert('Synchronisez d’abord les opérations Cloud. Aucun transfert effectué.');
+ let local,plan;busy=true;
+ try{
+  const latest=await lpRead();
+  if(lpConnection==='offline'||lpState?.pending||lpState?.conflict)throw Error('Cloud indisponible. Aucun transfert effectué.');
+  mine=latest;sales=lpState.current.sales;rebuild();
+  local=await readLocalCatalogueForCloud();plan=planLocalCatalogue(mine,local);
+ }catch(e){alert(e.message||'Lecture du stock impossible.');return}finally{busy=false}
+ if(!local.length)return alert('Aucune référence locale sur cet appareil. Ouvrez le PC d’origine ou importez une sauvegarde.');
+ if(!plan.missing.length)return alert('Aucune référence nouvelle à importer. Les références ou codes-barres déjà présents sont conservés.');
+ if(!confirm('Importer '+plan.missing.length+' référence(s) manquante(s) depuis ce PC vers '+lpSession.user.email+' ?\n'+plan.existing.length+' référence(s) déjà dans Cloud seront conservées sans modifier leur quantité. '+plan.barcodeConflicts.length+' code(s)-barres en double ignoré(s).\nLe stock local reste intact ; ventes et devis ne sont pas importés par ce bouton.'))return;
+ if(await save(plan.parts)){
+  alert(lpState?.pending?'Import enregistré localement. La synchronisation reste à confirmer.':plan.missing.length+' référence(s) importée(s). Contrôlez la confirmation Cloud.');
+ }
 }
 $('lpExit').onclick=async()=>{
  if(busy)return;

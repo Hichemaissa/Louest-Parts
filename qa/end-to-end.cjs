@@ -95,7 +95,14 @@ const qty=(s,ref)=>s.parts.find(p=>p[1]===ref)?.[6];
   await select(B.p,'CLOUD-QA-1',2);await checkout(B.p);assert.equal(state.get(0).parts[0][6],0);
   await A.c.setOffline(false);await A.p.waitForFunction(()=>lpState?.conflict,{},{timeout:25000});await A.p.locator('#lpSyncBadge.sync-error').waitFor();
   assert.equal(state.get(0).sales.length,2);assert((await snapshot(A.p)).pending);assert.equal((await snapshot(C.p)).sales.length,0);
-  for(const x of [A,B,C]){assert.equal(x.p.errors.length,0,x.p.errors.join(';'));await x.c.close()}
+  const D=await context(true);
+  await add(D.p,{ref:'LOCAL-NEW-QA',qty:4});await add(D.p,{ref:'CLOUD-QA-1',qty:9});
+  await login(D.p,0);assert.equal((await snapshot(D.p)).parts.length,1);
+  await D.p.locator('#lpLocalImport').click();await D.p.waitForFunction(()=>mine.some(p=>p[1]==='LOCAL-NEW-QA')&&!lpState.pending);
+  assert.equal(qty(await snapshot(D.p),'LOCAL-NEW-QA'),4);assert.equal(qty(await snapshot(D.p),'CLOUD-QA-1'),0);assert.equal(state.get(0).sales.length,2);
+  await D.p.locator('#lpLocalImport').click();await D.p.waitForFunction(()=>!busy);assert.equal(state.get(0).parts.length,2);
+  console.log('PASS local-to-existing-cloud transfer, no duplicate references or stock overwrite');
+  for(const x of [A,B,C,D]){assert.equal(x.p.errors.length,0,x.p.errors.join(';'));await x.c.close()}
   console.log('PASS conflicting offline sale retained without overwriting cloud or overselling');
   console.log('E2E PASSED: all local UI and simulated cloud workflows; no real accounts or inventory touched');
  }finally{await browser.close();server.close()}
