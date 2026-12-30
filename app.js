@@ -160,8 +160,68 @@ $('mode').onchange=()=>{
  filter=0;$('q').value='';rebuild()
 }
 $('clear').onclick=reset;$('labor').oninput=$('discount').oninput=calc;$('q').oninput=$('sort').onchange=render
+$('editor').innerHTML=`
+<div class=line><h2 id=heading></h2><button type=button class=end aria-label="Fermer" onclick="$('modal').close()">✕</button></div>
+<div class=dzgrid>
+<label>Famille<select id=category></select></label>
+<label>Marque (facultatif)<input id=spec0 list=brands maxlength=100 placeholder="Ex. Dell"></label></div>
+<datalist id=brands></datalist>
+<label>Référence unique *<div class=line><input id=code maxlength=55 required placeholder="Ex. M033W"><button id=makeRef type=button>Auto</button></div></label>
+<small id=refHint>Utilisez la référence de la pièce ou générez un code interne.</small>
+<label>Désignation *<input required id=part maxlength=90 placeholder="Proposée automatiquement, modifiable"></label>
+<label>Compatibilité PC (facultatif)<input id=models maxlength=2000></label><div id=checks></div>
+<div class=dzgrid><label>Prix d’achat (DA)<input type=number min=0 max=999999999 id=buy></label><label>Prix de vente (DA) *<input required type=number min=0 max=999999999 id=cost></label></div>
+<p id=gain class=muted></p>
+<details id=moreInfo><summary>Fiche technique, code-barres et majoration</summary>
+<label>Majoration (%)<input type=number min=0 max=10000 step=any id=rate></label>
+<div id=specs></div></details>
+<button class="primary wide">Enregistrer</button><button id=remove type=button class="wide edit">Supprimer cette pièce</button>
+<style>
+#modal{width:min(96%,570px);padding:20px}
+#editor .dzgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#editor .line label{flex:1}
+#editor input,#editor select{min-width:0;padding:9px}
+#editor #moreInfo{margin:12px 0;background:#f1f6fa;border-radius:10px;padding:12px}
+#moreInfo summary{color:#075f52;cursor:pointer;font-weight:600}
+#editor #specs{padding:0}
+#editor #gain:empty,#checks:empty{display:none}
+#editor #gain{margin:4px 0;color:#086556}
+#editor #code{flex:1}
+#editor #makeRef{margin-top:5px}
+#editor #refHint{display:block;margin-top:-5px}
+#editor #heading{margin:0}
+</style>`
+let autoTitle=true,generatedCode=false
+const singular=['','Dalle','Clavier','Batterie','Chargeur','RAM','Pièce','SSD','Carte mère','Ventilateur','Charnière','Nappe','Connecteur','Coque','HDD','SSD NVMe']
+function suggestTitle(){
+ if(!autoTitle)return
+ const id=selectedType(),code=$('code').value.trim()
+ const attrs=detailsForEditor().details
+ const wh=attrs['Énergie (Wh)'],gb=attrs['Capacité (Go)']
+ const name=[disk(id)?diskName(id):singular[id],$('spec0').value.trim(),attrs['Référence fabricant']||code,attrs.Génération,wh?wh.replace(/\s*wh$/i,'')+'Wh':'',gb?capLabel(capKey(gb)):'',disk(id)?formDisk.size:''].filter(Boolean).join(' ')
+ $('part').value=code?name.slice(0,90):''
+}
+function checkRef(){
+ const code=norm($('code').value)
+ const used=code&&mine.some(p=>p!==editing&&key(p)===code)
+ $('refHint').textContent=used?'Référence existante. Ouvrez la fiche et choisissez Entrée pour réapprovisionner.':'Utilisez la référence de la pièce ou générez un code interne.'
+ $('refHint').style.color=used?'#ae331e':''
+ $('code').setCustomValidity?.(used?'Référence déjà utilisée':'')
+ suggestTitle()
+}
+$('makeRef').onclick=()=>{
+ const prefix=['','DAL','CLA','BAT','CHG','RAM','ART','SSD','CM','VEN','CHA','NAP','CON','COQ','HDD','SSD'][selectedType()]
+ let n=0,code
+ do{code=prefix+'-'+String(++n).padStart(3,'0')}while(mine.some(p=>key(p)===norm(code)))
+ if($('code').value.trim()&&!generatedCode&&!$('spec1').value)$('spec1').value=$('code').value.trim()
+ $('code').value=code;generatedCode=true;checkRef()
+}
+$('part').oninput=()=>{autoTitle=!$('part').value.trim()}
+$('code').oninput=()=>{generatedCode=false;checkRef()}
+$('spec0').oninput=$('specs').oninput=suggestTitle
+
 $('category').innerHTML=cats.slice(1,14).map((c,i)=>'<option value="'+(i+1)+'">'+(i===6?'Stockage':c)+'</option>').join('')
-$('category').parentElement.insertAdjacentHTML('afterend','<div class="drives" id=driveEditor></div>')
+$('editor').querySelector?.('.dzgrid').insertAdjacentHTML('afterend','<div class="drives" id=driveEditor></div>')
 $('category').onchange=()=>{
  const show=+$('category').value===7
  $('driveEditor').style.display=show?'grid':'none'
@@ -173,6 +233,8 @@ let fields=['part','code','category','models','cost']
 function edit(i){
  if(!ready)return alert('Stockage local indisponible. Réessayez après le chargement.')
  editing=data[i]
+ autoTitle=!editing;generatedCode=false;$('moreInfo').open=false
+ $('brands').replaceChildren(...[...new Set(['Dell','HP','Lenovo','Asus','Acer','MSI',...mine.map(p=>infoOf(p).Marque).filter(Boolean)])].map(v=>new Option(v,v)))
  const p=editing||['','',filter||1,'',''],fixed=source(p)
  $('heading').textContent=!editing?'Ajouter une pièce':p[4]==null?'Définir le prix':'Modifier la pièce'
  fields.forEach((f,j)=>{$(f).value=p[j]??'';$(f).disabled=!!fixed&&j<4&&p[3]===fixed.models.join(', ')&&p[0]===fixed.name&&p[2]===fixed.category})
@@ -188,7 +250,7 @@ function edit(i){
  $('category').onchange()
  $('initial').value=p[6]??0;$('initial').disabled=!!editing
  $('threshold').value=p[7]??0
- margin();$('modal').showModal()
+ checkRef();margin();$('modal').showModal();$('modal').scrollTop=0
 }
 function margin(){
  let diff=+$('cost').value-+$('buy').value
@@ -326,10 +388,12 @@ function drawSpecs(){
  visibleFields.forEach((f,i)=>draft[titleOf(f)]=$('spec'+i).value)
  visibleFields=schema(selectedType()).filter(f=>!disk(selectedType())||!['Format','Interface'].includes(titleOf(f)))
  $('specs').innerHTML=visibleFields.map((f,i)=>{
+ if(!i)return ''
  const [name,...choices]=f.split('|')
- return '<label>'+name+(choices.length?'<select id=spec'+i+'><option value="">—</option>'+choices.map(v=>'<option>'+v+'</option>').join('')+'</select>':'<input id=spec'+i+' maxlength=100>')+'</label>'
+ return '<label>'+name+(choices.length?'<select id=spec'+i+'><option value="">—</option>'+choices.map(v=>'<option>'+v+'</option>').join('')+'</select>':'<input id=spec'+i+' maxlength=100 '+(i===1?'placeholder="Si différente du code interne"':'')+'>')+'</label>'
  }).join('')
  visibleFields.forEach((f,i)=>$('spec'+i).value=draft[titleOf(f)]||'')
+ suggestTitle()
 }
 function modelList(){return [...new Set($('models').value.split(',').map(t=>t.trim()).filter(Boolean))]}
 function drawChecks(){
@@ -352,8 +416,8 @@ function specsText(p){
 }
 $('models').required=false
 $('models').placeholder='Facultatif · ex. Dell Latitude 5420'
-$('models').parentElement.insertAdjacentHTML('beforebegin','<div id=specs></div>')
-$('models').parentElement.insertAdjacentHTML('afterend','<div id=checks></div>')
+
+
 $('models').oninput=drawChecks
 $('q').placeholder='Référence, modèle, code-barres, DDR4…'
 $('overview').insertAdjacentHTML('afterend',`<div class="stocknav"><select id=availability aria-label="Disponibilité"><option value="">Tout le stock</option><option value=in>Disponible</option><option value=low>Stock faible</option><option value=out>Rupture</option></select><button id=history>Journal du stock</button></div><dialog id=logbook><div class=line><h2>Mouvements</h2><button class=end onclick="$('logbook').close()">Fermer</button></div><input id=logQuery placeholder="Référence, motif ou date"><div id=logRows></div></dialog>
