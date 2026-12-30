@@ -25,7 +25,8 @@ function within(report){assert(report.width<=report.viewport+1,report.name+' ove
   await page.locator('#modal button').first().click();
   await page.locator('button[data-view="sale"]').click();await report('sale','#quote,#quote button,#mobileBasketShortcut,#results');
   await page.locator('button[data-view="history"]').click();await report('history','#salesDialog,.salesFilters input,.salesActions button,.salesKPIs>div');
-  await page.locator('#deviceNav').click();await report('compatibility','#devicePanel,.deskSearch input,.deskGrid section');
+  assert.equal(await page.locator('.workspaceNav button').count(),4,'Four navigation sections');assert.equal(await page.locator('#deviceNav,#devicePanel,#findDevice,#coverage,#reviewList').count(),0,'Compatibility UI removed');
+  await page.locator('button[data-view="dashboard"]').click();await report('restocking and barcode','#restockList,.deskSearch button,.deskGrid section');
   assert.equal(errs.length,0,errs.join('; '));
   await context.close();console.log('PASS viewport '+width+'×'+height);
  }

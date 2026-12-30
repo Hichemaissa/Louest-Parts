@@ -123,7 +123,7 @@ function render(){
  let confirmed=!demoMode&&o&&p[3]===o.models.join(', ')&&p[2]===o.category&&p[0]===o.name
  let tag='<small>'+esc(specsText(p))+'</small>'
  let more=models.length>2?'<details><summary>Voir les '+models.length+' modèles</summary><div>'+models.map(m=>modelBadge(p,m)).join('<br>')+'</div></details>':''
- return '<div class=row><svg class=pic viewBox="0 0 80 60" fill="#26394f">'+(art[p[2]]||art[6])+'</svg><div class=info><span class=ref>'+esc(p[1])+'</span><b>'+esc(p[0])+'</b>'+tag+'<small>'+(p[3]?models.slice(0,2).map(m=>modelBadge(p,m)).join('<br>'):'Compatibilité non renseignée')+'</small>'+more+stockLine(p,i)+'</div>'+(!demoMode?'<button class="'+(p[4]==null?'primary':'edit')+'" onclick="edit('+i+')">'+(p[4]==null?'Saisir le prix':'Modifier')+'</button>':'')+(p[4]==null?'':'<span class=price>'+money(p[4])+'</span><button class=add aria-label="Ajouter au devis" onclick="change('+i+',1)">+</button>')+'</div>'
+ return '<div class=row><svg class=pic viewBox="0 0 80 60" fill="#26394f">'+(art[p[2]]||art[6])+'</svg><div class=info><span class=ref>'+esc(p[1])+'</span><b>'+esc(p[0])+'</b>'+tag+'<small>'+(p[3]?models.slice(0,2).map(m=>modelBadge(p,m)).join('<br>'):'Modèle non renseigné')+'</small>'+more+stockLine(p,i)+'</div>'+(!demoMode?'<button class="'+(p[4]==null?'primary':'edit')+'" onclick="edit('+i+')">'+(p[4]==null?'Saisir le prix':'Modifier')+'</button>':'')+(p[4]==null?'':'<span class=price>'+money(p[4])+'</span><button class=add aria-label="Ajouter au devis" onclick="change('+i+',1)">+</button>')+'</div>'
  }).join('')||'<div class=empty>Aucune pièce trouvée. Vérifiez le modèle ou ajoutez une référence.</div>'
 }
 function stockError(p,wanted){return 'Stock insuffisant : '+(p?.[1]||'pièce inconnue')+' — Disponible : '+(p?.[6]??0)+' ; Demandé : '+wanted+'. '+((p?.[6]??0)===0?'Enregistrez une Entrée de stock si vous avez réellement la pièce.':'Réduisez la quantité du devis.')}
@@ -185,7 +185,7 @@ $('editor').innerHTML=`
 <label>Référence unique *<div class=line><input id=code maxlength=55 required placeholder="Ex. BAT-A36"><button id=makeRef type=button>Auto</button></div></label>
 <small id=refHint>Utilisez la référence de la pièce ou générez un code interne.</small>
 <div id="phoneWarning" role="alert" hidden style="color:#922b14;background:#fff2e7;padding:10px;border-radius:8px"></div><button type="button" id="applyPhoneRef" hidden style="width:100%;color:#06594c;background:#def6ed;white-space:normal;margin:6px 0"></button><label>Désignation (nom de la pièce) *<input required id=part maxlength=90 placeholder="Proposée automatiquement, modifiable"></label>
-<label>Modèles de téléphones compatibles (facultatif)<input id=models maxlength=2000></label><div id=checks></div>
+<label>Modèles de téléphone (facultatif)<input id=models maxlength=2000></label><div id=checks></div>
 <div class=dzgrid><label>Prix d’achat (DA)<input type=number min=0 max=999999999 id=buy></label><label>Prix de vente (DA) *<input required type=number min=0 max=999999999 id=cost></label></div>
 <p id=gain class=muted></p>
 <details id=moreInfo><summary>Fiche technique, code-barres et majoration</summary>
@@ -232,7 +232,7 @@ function partAsModel(m,ignoreCode=false){
 function checkPhoneFields(){
  const ref=knownPhoneRef(),wrong=ref&&selectedType()!==ref[0]
  const bad=modelList().some(partAsModel)
- const msg=wrong?'Cette référence appartient à la famille « '+cats[ref[0]]+' ».':bad?'Retirez le nom de la pièce. Saisissez uniquement les téléphones compatibles.':''
+ const msg=wrong?'Cette référence appartient à la famille « '+cats[ref[0]]+' ».':bad?'Retirez le nom de la pièce. Saisissez uniquement les modèles de téléphone.':''
  $('phoneWarning').textContent=msg
  $('phoneWarning').hidden=!msg
  $('applyPhoneRef').hidden=!ref
@@ -574,9 +574,7 @@ function drawSpecs(){
 function modelList(){return [...new Set($('models').value.split(/[,،;؛]/).map(t=>t.trim()).filter(Boolean))]}
 function drawChecks(){
  checkPhoneFields()
- const models=modelList().filter(m=>!partAsModel(m))
- $('checks').innerHTML=models.length?'<small>Cochez uniquement les modèles vérifiés par test ou fiche constructeur.</small>'+models.map((m,i)=>'<label><input type=checkbox id=verified'+i+' '+(confirmedModels.has(m)?'checked':'')+'> '+esc(m)+'</label>').join(''):''
- models.forEach((m,i)=>$('verified'+i).onchange=e=>e.target.checked?confirmedModels.add(m):confirmedModels.delete(m))
+ $('checks').replaceChildren()
 }
 function detailsForEditor(){
  let details={}
@@ -584,10 +582,7 @@ function detailsForEditor(){
 
  return {details,checked:modelList().filter(m=>confirmedModels.has(m))}
 }
-function modelBadge(p,m){
- const ok=p[10]?.checked?.includes(m)
- return '<span style="color:'+(ok?'#086556':'#925300')+'">'+esc(m)+(ok?' · Vérifié manuellement':' · À vérifier')+'</span>'
-}
+function modelBadge(p,m){return esc(m)}
 function specsText(p){
  return Object.entries(infoOf(p)).map(([k,v])=>k+' : '+v).join(' · ')
 }
@@ -790,7 +785,7 @@ function openView(view){
  if(ready){if(view==='dashboard')renderSalesSummary();lpDashboard();}
  document.querySelectorAll('.workspaceNav button').forEach(b=>{if(b.dataset.view===view)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
  catalogTitle.textContent=view==='sale'?'Nouvelle vente / Devis':'Gestion du stock';
- catalogIntro.textContent=view==='sale'?'Recherchez une pièce, ajoutez-la au devis, puis confirmez la vente.':'Gérez les pièces, leur compatibilité et les quantités disponibles.';
+ catalogIntro.textContent=view==='sale'?'Recherchez une pièce, ajoutez-la au devis, puis confirmez la vente.':'Gérez les pièces, leurs références et les quantités disponibles.';
  if(view==='history'&&ready){
   if(!historyStarted){$('salesSearch').value='';$('salesFrom').value=dayKey(Date.now());$('salesTo').value=dayKey(Date.now());historyStarted=true;}
   listSales()
@@ -1198,109 +1193,18 @@ $('lpForm').onsubmit=async e=>{
  finally{busy=false;$('lpPass').value=''}
 }
 
-// Device compatibility is always a direct link recorded on the part.
-function deviceKey(s){return s.trim().replace(/\s+/g,' ').toLowerCase()}
-function deviceIndex(parts){
- const map=new Map()
- parts.forEach((p,i)=>{
-  const seen=new Set()
-  for(const raw of p[3].split(',')){
-   const model=raw.trim(),k=deviceKey(model)
-   if(!k||seen.has(k)||partAsModel(model,true))continue
-   seen.add(k)
-   if(!map.has(k))map.set(k,{model,links:[]})
-   map.get(k).links.push({i,verified:!!p[10]?.checked?.includes(model)})
-  }
- })
- return [...map.values()].sort((a,b)=>a.model.localeCompare(b.model,'fr',{numeric:true}))
-}
-let devices=[],selectedDevice=null
-document.body.insertAdjacentHTML('beforeend',`
-<dialog id="devicePanel" aria-labelledby="deviceTitle">
-<div class="deskLine"><strong id="deviceTitle">Compatibilité</strong><button id="closeDevices" aria-label="Fermer">✕</button></div>
-<p class="deskHint">Sélectionnez la variante exacte du téléphone. Les liens sont renseignés dans vos fiches.</p>
-<input id="deviceFind" type="search" placeholder="Marque, modèle ou code du téléphone" aria-label="Chercher un téléphone">
-<div id="deviceChoices"></div>
-<div id="deviceDetail" hidden>
-<div class="deskLine"><b id="deviceName"></b><button id="deviceBack">Changer</button></div>
-<div class="deviceOptions"><select id="deviceFamily" aria-label="Famille de pièces"></select>
-<label><input type="checkbox" id="deviceVerified" checked> Vérifiées</label>
-<label><input type="checkbox" id="deviceStock"> En stock</label></div>
-<div id="deviceCount"></div><div id="deviceRows"></div></div>
-</dialog>`)
-$('deviceFamily').replaceChildren(...cats.map((c,i)=>new Option(c,i)))
-document.querySelector('.workspaceNav').insertAdjacentHTML('beforeend','<button id="deviceNav" aria-label="Compatibilité" onclick="showDevices()"><span class="navIcon" aria-hidden="true">⌕</span> <span class="navFull">Compatibilité</span><span class="navShort" aria-hidden="true">Compat.</span></button>')
+// Stock dashboard: restocking and barcode sales remain available.
 $('dashboardGrid').insertAdjacentHTML('beforebegin',`
-<div class="deskSearch"><button onclick="showDevices()" id="findDevice">⌕ &nbsp; Trouver les pièces d’un téléphone</button><button onclick="openView('sale');$('q').focus();$('q').select()">▥ &nbsp; Vente par code-barres</button></div>`)
+<div class="deskSearch"><button onclick="openView('sale');$('q').focus();$('q').select()">▥ &nbsp; Vente par code-barres</button></div>`)
 $('dashboardGrid').insertAdjacentHTML('afterend',`
 <div class="deskGrid">
 <section><div class="deskLine"><b>À réapprovisionner</b><select id="restockType" aria-label="Alerte"><option value="">Tout</option><option value="out">Ruptures</option><option value="low">Stock faible</option></select></div><div id="restockList"></div></section>
-<section><div class="deskLine"><b>Compatibilité des pièces</b><button onclick="showDevices()">Explorer</button></div><div id="coverage"></div><div id="reviewList"></div></section>
 </div>`)
-$('filters').insertAdjacentHTML('beforebegin','<div class="deskLine deskTools"><button onclick="showDevices($(\'q\').value)">⌕ Par téléphone</button><button onclick="clearDeskFilters()">Effacer les filtres</button></div>')
-$('models').insertAdjacentHTML('afterend','<small>Séparez les modèles par une virgule. Gardez le code et la variante dans le même nom, ex. Samsung Galaxy A36 5G (SM-A366B).</small>')
-$('checks').insertAdjacentHTML('beforebegin','<select id="reuseDevice" aria-label="Ajouter un modèle existant"></select>')
-$('reuseDevice').onchange=()=>{
- const d=devices[Number($('reuseDevice').value)]
- if($('reuseDevice').value!==''&&d){
- const list=modelList()
- if(!list.some(m=>deviceKey(m)===deviceKey(d.model)))list.push(d.model)
- const value=list.join(', ')
- if(value.length<=2000){$('models').value=value;$('models').oninput()}
- else alert('Liste trop longue.')
- }
- $('reuseDevice').value=''
-}
+$('filters').insertAdjacentHTML('beforebegin','<div class="deskLine deskTools"><button onclick="clearDeskFilters()">Effacer les filtres</button></div>')
 function clearDeskFilters(){
  filter=0;$('q').value='';$('availability').value='';$('sort').value='0';render()
 }
-function deviceChoices(){
- selectedDevice=null
- $('deviceDetail').hidden=true;$('deviceChoices').hidden=false
- const words=$('deviceFind').value.trim().split(/\s+/).map(norm)
- const list=devices.map((d,i)=>({d,i})).filter(({d})=>words.every(w=>norm(d.model).includes(w)))
- $('deviceChoices').innerHTML=list.map(({d,i})=>'<button class="deviceChoice" onclick="pickDevice('+i+')"><b>'+esc(d.model)+'</b><small>'+d.links.filter(x=>x.verified).length+' vérifiée(s) sur '+d.links.length+' références →</small></button>').join('')||'<p>Aucun modèle trouvé. Ajoutez les téléphones compatibles dans la fiche de chaque pièce.</p>'
-}
-function showDevices(term=''){
- $('deviceFind').value=term;$('deviceStock').checked=false;$('deviceVerified').checked=true;$('deviceFamily').value='0'
- deviceChoices();$('devicePanel').showModal();$('deviceFind').focus()
-}
-function pickDevice(i){
- selectedDevice=devices[i];$('deviceChoices').hidden=true;$('deviceDetail').hidden=false
- $('deviceName').textContent=selectedDevice.model
- deviceResults()
-}
-function deviceResults(){
- if(!selectedDevice)return
- const group=selectedDevice.links.filter(x=>(!+$('deviceFamily').value||data[x.i][2]===+$('deviceFamily').value)&&(!$('deviceStock').checked||data[x.i][6]>0))
- const rows=group.filter(x=>!$('deviceVerified').checked||x.verified).sort((a,b)=>Number(b.verified)-Number(a.verified)||(data[b.i][6]||0)-(data[a.i][6]||0))
- $('deviceCount').textContent=rows.length+' référence(s) affichée(s) · '+group.filter(x=>!x.verified).length+' à vérifier dans cette sélection'
- $('deviceRows').innerHTML=rows.map(({i,verified})=>{
- const p=data[i],qty=p[6]||0
- const similar=p[3].split(',').map(m=>m.trim()).filter(m=>m&&deviceKey(m)!==deviceKey(selectedDevice.model))
- return '<article class="devicePart"><small class="'+(verified?'yes':'pending')+'">'+(verified?'✓ Vérifiée manuellement':'À vérifier')+' · '+esc(cats[p[2]])+'</small><b>'+esc(p[0])+'</b><span>'+esc(p[1])+' · '+qty+' en stock · '+(p[4]==null?'Prix à définir':money(p[4]))+'</span>'+(similar.length?'<details><summary>Autres modèles ('+similar.length+')</summary>'+similar.map(m=>modelBadge(p,m)).join('<br>')+'</details>':'')+'<div><button onclick="deviceAction('+i+',false)">Fiche</button> '+(verified&&qty&&p[4]!=null?'<button class="primary" onclick="deviceAction('+i+',true)">Ajouter au devis</button>':'')+'</div></article>'
- }).join('')||'<p>Aucune pièce avec ces filtres. Décochez « Vérifiées » pour consulter les liens en attente.</p>'
-}
-function deviceAction(i,sell){
- $('devicePanel').close()
- if(!sell){edit(i);return}
- if((cart[i]||0)>=(data[i][6]||0))return alert('Quantité disponible déjà dans le devis.')
- openView('sale');change(i,1);$('quote').scrollIntoView({block:'start'})
-}
-$('deviceFind').oninput=deviceChoices;$('deviceBack').onclick=()=>{$('deviceFind').value='';deviceChoices();$('deviceFind').focus()}
-$('closeDevices').onclick=()=>$('devicePanel').close()
-$('deviceFamily').onchange=$('deviceStock').onchange=$('deviceVerified').onchange=deviceResults
-function deskRefresh(){
- devices=deviceIndex(data)
- $('reuseDevice').replaceChildren(new Option('＋ Réutiliser un modèle du stock',''),...devices.map((d,i)=>new Option(d.model,i)))
- $('reuseDevice').hidden=!devices.length
- const rows=data.map((p,i)=>({p,i}))
- const todo=rows.filter(({p})=>!p[3].trim()||p[3].split(',').some(m=>!p[10]?.checked?.includes(m.trim())))
- const done=data.length-todo.length
- $('coverage').innerHTML='<strong>'+done+' / '+data.length+'</strong> fiches entièrement vérifiées · '+devices.length+' modèles<progress max="'+(data.length||1)+'" value="'+done+'"></progress>'
- $('reviewList').innerHTML=todo.map(({p,i})=>deskRow(p,i,p[3].trim()?'À confirmer':'Modèle absent','edit','Compléter')).join('')||'<p>'+(data.length?'Toutes les fiches sont vérifiées.':'Ajoutez une pièce et ses modèles compatibles pour commencer.')+'</p>'
- restock()
-}
+function deskRefresh(){restock()}
 function deskRow(p,i,desc,action,label){
  return '<div class="deskLine deskRow"><div><b>'+esc(p[1])+' · '+esc(p[0])+'</b><small>'+esc(desc)+'</small></div><button onclick="'+action+'('+i+',1)">'+label+'</button></div>'
 }
@@ -1337,7 +1241,7 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 .devicePart{display:grid;gap:7px;padding:16px;background:white;border:1px solid #dee6ef;border-radius:14px;margin-top:10px}
 .devicePart .yes{color:#056858}.devicePart .pending{color:#985000}
 .devicePart summary{cursor:pointer;color:#486886}
-.deskSearch,.deskGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+.deskSearch,.deskGrid{display:grid;grid-template-columns:1fr;gap:14px;margin:16px 0}
 .deskSearch button{text-align:left;background:#142c46;color:white;border:none;border-radius:13px;padding:18px;font-size:15px}
 .deskSearch button+button{background:#08665f}
 .deskSearch button:hover{filter:brightness(1.14)}
@@ -1645,7 +1549,7 @@ function tariffReview(){
   const card=document.createElement('article')
   card.innerHTML='<label><input type="checkbox"> '+esc(row.line)+'</label><div class="tariffGrid"></div><small></small>'
   const grid=card.querySelector('div')
-  for(const [id,label] of Object.entries({ref:'Référence'+(auto?' proposée':''),name:'Désignation',family:'Famille',brand:'Marque',model:'Modèle à vérifier',qty:'Quantité initiale',buy:'Achat (DA)',sell:'Vente (DA)'})){
+  for(const [id,label] of Object.entries({ref:'Référence'+(auto?' proposée':''),name:'Désignation',family:'Famille',brand:'Marque',model:'Modèle de téléphone',qty:'Quantité initiale',buy:'Achat (DA)',sell:'Vente (DA)'})){
    const field=document.createElement('label');field.textContent=label
    const input=document.createElement(id==='family'?'select':'input')
    if(id==='family')cats.forEach((name,i)=>input.add(new Option(i?name:'Choisir…',i)))
@@ -1673,7 +1577,7 @@ function tariffValidate(){
    const p=tariffPart(row)
    refs.add(key(p));names.add(norm(row.name))
    check.disabled=false
-   msg.textContent=row.sell<row.buy?'Attention : vente à perte.':!row.sell||!row.buy?'Attention : prix nul.':'Compatibilité à vérifier · Stock initial '+row.qty
+   msg.textContent=row.sell<row.buy?'Attention : vente à perte.':!row.sell||!row.buy?'Attention : prix nul.':'Stock initial '+row.qty
    if(check.checked)picked.push(p)
   }catch(e){check.checked=false;check.disabled=true;msg.textContent=e.message;blocked++}
  }
