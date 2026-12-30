@@ -1,0 +1,11 @@
+const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');
+const file=path.resolve(process.argv[2]),android=process.argv.includes('--android');
+cp.execFileSync(process.execPath,[path.resolve(__dirname,android?'../trial/android/prepare.cjs':'../trial/prepare.cjs'),file],{stdio:'inherit'});
+let s=fs.readFileSync(file,'utf8');
+const patch=(a,b)=>{if(!s.includes(a))throw Error('Demo renderer anchor '+a.slice(0,80));s=s.replace(a,b)};
+patch("state.kind==='timed'?'Licence temporaire':'Activation requise'","state.kind==='timed'?'Licence temporaire':state.kind==='demo'?'Essai gratuit · 15 jours':'Activation requise'");
+patch("'Activation requise · Données conservées'","'Essai terminé · Contactez Louest Tech · 0549 40 26 42'");
+patch('Envoyez le code ordinateur à Louest Tech pour obtenir une licence temporaire, annuelle ou permanente.','Après les 15 jours gratuits, contactez Louest Tech au <strong>0549 40 26 42</strong> pour acheter et activer votre licence. Vos données restent conservées.');
+patch('<button id="trialCopy" type="button" class="wide">Copier le code ordinateur</button>','<button id="trialCopy" type="button" class="wide">Copier le code ordinateur</button><p>WhatsApp / Téléphone : <strong>0549 40 26 42</strong></p><button id="demoCopyPhone" type="button" class="wide">Copier le numéro Louest Tech</button>');
+patch("$('trialClose').onclick=()=>$('trialDialog').close();","$('trialClose').onclick=()=>$('trialDialog').close();\n $('demoCopyPhone').onclick=async()=>{try{await navigator.clipboard.writeText('0549402642');$('trialMessage').textContent='Numéro copié.'}catch{$('trialMessage').textContent='Téléphone : 0549 40 26 42'}};");
+new Function(s);fs.writeFileSync(file,s);console.log('15-day automatic demo UI prepared');

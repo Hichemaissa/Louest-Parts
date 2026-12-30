@@ -1,0 +1,114 @@
+name: Build Louest Parts 15-day Demo
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'demo/**'
+      - '.github/workflows/demo-15days.yml'
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test automatic 15-day trial
+        run: node demo/license.test.cjs
+      - name: Prepare separate Windows Demo
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory desktop
+          Copy-Item index.html,phones.js,lp-192.png desktop
+          Copy-Item demo/main.cjs,demo/preload.cjs,demo/license.cjs desktop
+          node demo/prepare.cjs desktop/phones.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Location desktop
+          '{"name":"louest-parts-demo","version":"1.0.0","main":"main.cjs","description":"Louest Parts - Demo 15 jours","author":"Louest Tech"}' | Set-Content -Encoding utf8 package.json
+          npm install --save-dev electron@35 electron-builder@26
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test first launch, expiry, data retention and paid activation
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $electron = (Resolve-Path 'node_modules/electron/dist/electron.exe').Path
+          $process = Start-Process -FilePath $electron -ArgumentList '.', '--lp-trial-smoke' -PassThru -Wait -RedirectStandardOutput 'smoke.log' -RedirectStandardError 'smoke-errors.log'
+          Get-Content smoke.log
+          Get-Content smoke-errors.log
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+          if (-not (Select-String -Path smoke.log -Pattern 'DEMO WINDOWS SMOKE PASSED' -Quiet)) { throw 'Smoke test did not complete' }
+      - name: Build Windows Demo
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          npx electron-builder --win nsis --x64 --config.productName="Louest Parts Demo" --config.appId=com.louest.parts.demo --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe=Get-ChildItem dist/*.exe | Select-Object -First 1
+          if (-not $exe) { throw 'Installer missing' }
+          Copy-Item $exe.FullName ../Louest-Parts-Demo-Windows.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Louest-Parts-Demo-Windows
+          path: Louest-Parts-Demo-Windows.exe
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node demo/license.test.cjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Build separate Android Demo
+        run: |
+          mkdir -p mobile/www
+          cp index.html phones.js lp-192.png mobile/www/
+          node demo/prepare.cjs mobile/www/phones.js --android
+          cd mobile
+          npm init -y
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap init "Louest Parts Demo" com.louest.parts.demo --web-dir www
+          node -e 'const fs=require("fs");let c=JSON.parse(fs.readFileSync("capacitor.config.json","utf8"));c.android={...(c.android||{}),adjustMarginsForEdgeToEdge:"auto",backgroundColor:"#101f32",webContentsDebuggingEnabled:false};fs.writeFileSync("capacitor.config.json",JSON.stringify(c,null,2))'
+          npx cap add android
+          mkdir -p android/app/src/main/java/com/louest/parts/demo
+          cp ../demo/android/LocalLicensePlugin.java ../demo/android/MainActivity.java android/app/src/main/java/com/louest/parts/demo/
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android/app/src/main/AndroidManifest.xml")
+          p.write_text(p.read_text().replace('android:allowBackup="true"','android:allowBackup="false"'))
+          PY
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../../Louest-Parts-Demo-Android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Louest-Parts-Demo-Android
+          path: Louest-Parts-Demo-Android.apk
+          if-no-files-found: error
+  publish:
+    needs: [windows,android]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Louest-Parts-Demo-*
+          merge-multiple: true
+          path: demo-release
+      - name: Publish public demo installers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create louest-parts-demo-v1.0.0 demo-release/Louest-Parts-Demo-Windows.exe demo-release/Louest-Parts-Demo-Android.apk --target "${{ github.sha }}" --title "Louest Parts — Démo gratuite 15 jours" --notes "Édition locale de démonstration. 15 jours gratuits dès le premier lancement, activation payante ensuite, données conservées. Windows et APK Android de test. Contact Louest Tech : 0549 40 26 42. Aucun générateur ni clé privée ne sont inclus."
