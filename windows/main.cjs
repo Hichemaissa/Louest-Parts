@@ -1,4 +1,4 @@
-const {app,BrowserWindow,ipcMain}=require('electron');
+const {app,BrowserWindow,ipcMain,safeStorage}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {fileURLToPath}=require('node:url');
 const smoke=process.argv.includes('--lp-smoke');
@@ -31,7 +31,28 @@ function persist(snapshot){
  catch(e){try{fs.unlinkSync(tmp)}catch{}throw e;}
  return snapshot;
 }
+const sessionFile=()=>path.join(app.getPath('userData'),'louest-cloud-session.enc');
+function readSession(){
+ let data;try{data=fs.readFileSync(sessionFile())}catch(e){if(e.code==='ENOENT')return null;throw e;}
+ if(!safeStorage.isEncryptionAvailable())throw Error('Windows encryption unavailable');
+ const token=safeStorage.decryptString(data);
+ if(!token||token.length>16384)throw Error('Invalid encrypted session');
+ return token;
+}
+function writeSession(token){
+ const file=sessionFile();
+ if(token==null){try{fs.unlinkSync(file)}catch(e){if(e.code!=='ENOENT')throw e;}return true;}
+ if(typeof token!=='string'||!token||token.length>16384||!safeStorage.isEncryptionAvailable())throw Error('Windows encryption unavailable');
+ const tmp=file+'.tmp-'+process.pid;
+ fs.mkdirSync(path.dirname(file),{recursive:true});
+ try{
+  const fd=fs.openSync(tmp,'w',0o600);try{fs.writeFileSync(fd,safeStorage.encryptString(token));fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
+  fs.renameSync(tmp,file);return true;
+ }catch(e){try{fs.unlinkSync(tmp)}catch{}throw e;}
+}
 function register(){
+ ipcMain.handle('lp:session:load',event=>{checkSender(event);return readSession()});
+ ipcMain.handle('lp:session:save',(event,token)=>{checkSender(event);return writeSession(token)});
  ipcMain.handle('lp:storage:read',event=>{checkSender(event);return read()});
  ipcMain.handle('lp:storage:init',(event,snapshot)=>{checkSender(event);return read()??persist(check(snapshot))});
  ipcMain.handle('lp:storage:commit',(event,expected,parts,sale)=>{
@@ -61,11 +82,17 @@ async function smokeTest(){
    const res=makeSale(mine,{0:1},'TEST',0,0,now,'LP-SMOKE-SALE');
    if(!await save(res.next,res.sale))throw Error('Cannot save sale');
    if(mine[0][6]!==1||sales[0].total!==3200)throw Error('Incorrect stock/sales');
+   await lpRemember({refresh_token:'LP-SMOKE-SESSION',access_token:'TEST',expires_at:Math.floor(Date.now()/1000)+3600,user:{email:'test@example.invalid'}});
+   if(await desktopBridge.sessionLoad()!=='LP-SMOKE-SESSION')throw Error('Encrypted session could not be saved');
+   sessionStorage.removeItem(lpSlot);sessionStorage.removeItem(lpSlot+'.cache');
  })()`,true);
  await win.loadFile(page);await waitReady();
  const ok=await win.webContents.executeJavaScript('desktopLocal && mine.length===1 && mine[0][1]==="LP-SMOKE-ONLY" && mine[0][6]===1 && sales.length===1 && sales[0].total===3200',true);
  if(!ok)throw Error('Stock or sale not restored after reload');
- console.log('WINDOWS STORAGE SMOKE PASSED: add, sale, stock decrement, reload');
+ const sessionOk=await win.webContents.executeJavaScript(`(async()=>{if(await desktopBridge.sessionLoad()!=='LP-SMOKE-SESSION')return false;await lpRemember(null);return (await desktopBridge.sessionLoad())===null})()`,true);
+ if(!sessionOk)throw Error('Encrypted session was not restored or cleared');
+ if(fs.existsSync(sessionFile()))throw Error('Session remained after explicit logout');
+ console.log('WINDOWS STORAGE SMOKE PASSED: add, sale, stock decrement, reload, encrypted cloud session and logout');
  app.exit(0);
 }
 app.whenReady().then(async()=>{

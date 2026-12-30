@@ -1,7 +1,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const file=path.resolve(process.argv[2]||'desktop/phones.js');
-let src=fs.readFileSync(file,'utf8');
+let src=fs.readFileSync(file,'utf8').replace(/\r\n/g,'\n');
 function patch(needle,replacement){if(!src.includes(needle))throw Error('Windows patch anchor missing: '+needle.slice(0,100));src=src.replace(needle,replacement);}
 patch('function storage(write,sale){\n if(lpSession)return write?lpWrite(write,sale):Promise.resolve(mine)',`let desktopLocal=false;
 const desktopBridge=window.lpDesktopStorage;
@@ -56,6 +56,19 @@ async function start(){
  rebuild()
 }`+src.slice(b);
 patch("(lpSession?'Cloud':'Stock local')","(lpSession?'Cloud':desktopLocal?'Stock local Windows':'Stock local')");
+patch('function lpRemember(session){','let lpSessionPersistFailed=false;\nasync function lpRemember(session){');
+patch(' }catch{}\n}\nasync function lpRenew(token){',` }catch{}
+ if(desktopBridge){
+  try{await desktopBridge.sessionSave(session?.refresh_token||null);lpSessionPersistFailed=false}
+  catch{lpSessionPersistFailed=true;if(!session)alert('Impossible de supprimer la session Windows. Réessayez la déconnexion.')}
+ }
+}
+async function lpRenew(token){`);
+src=src.replace(/(?<!function )\blpRemember\((session|null)\)/g,'await lpRemember($1)');
+patch(' if(!token)return start()',
+` if(!token&&desktopBridge&&!desktopBridge.testMode){try{token=await desktopBridge.sessionLoad()}catch{lpSessionPersistFailed=true}}
+ if(!token)return start()`);
+src=src.replaceAll("+' · Devis locaux'","+' · Devis locaux'+(lpSessionPersistFailed?' · Session non enregistrée sur Windows':'')");
 new Function(src);
 fs.writeFileSync(file,src,'utf8');
 console.log('Windows storage adapter prepared.');
