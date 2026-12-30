@@ -1,5 +1,5 @@
 const crypto=require('node:crypto');
-const TRIAL_MS=30*60*1000,YEAR_MS=365*24*60*60*1000,PRODUCT='louest-parts-windows-local';
+const TRIAL_MS=30*60*1000,YEAR_MS=365*24*60*60*1000,MONTH_MS=30*24*60*60*1000,PRODUCT='louest-parts-windows-local';
 const PUBLIC_KEY="-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEID4lgx028OqVkTdRlJhJF1WsCUTy\nb+5Ksr6NY9jA8nOXosqxqnRxNHgn/X++6DlS5ZNF9+NZsCsz6IOaObxgPw==\n-----END PUBLIC KEY-----";
 function verifyToken(token,device,now,publicKey=PUBLIC_KEY){
  if(typeof token!=='string'||token.length>4096)throw Error('Code de licence invalide.');
@@ -7,8 +7,8 @@ function verifyToken(token,device,now,publicKey=PUBLIC_KEY){
  const payload=Buffer.from(a[1],'base64url'),signature=Buffer.from(a[2],'base64url');
  if(signature.length!==64||!crypto.verify('sha256',payload,{key:publicKey,dsaEncoding:'ieee-p1363'},signature))throw Error('Signature de licence invalide.');
  let p;try{p=JSON.parse(payload.toString('utf8'))}catch{throw Error('Licence invalide.')}
- if(p.v!==1||p.product!==PRODUCT||p.device!==device||!['annual','permanent'].includes(p.type)||!Number.isSafeInteger(p.issuedAt)||p.issuedAt<=0||p.issuedAt>now+120000)throw Error('Licence non valable pour cet ordinateur ou horloge incorrecte.');
- if(p.type==='annual'&&(!Number.isSafeInteger(p.expiresAt)||p.expiresAt!==p.issuedAt+YEAR_MS||now>=p.expiresAt))throw Error('Licence annuelle expirée.');
+ if(p.v!==1||p.product!==PRODUCT||p.device!==device||!['evaluation','annual','permanent'].includes(p.type)||!Number.isSafeInteger(p.issuedAt)||p.issuedAt<=0||p.issuedAt>now+120000)throw Error('Licence non valable pour cet ordinateur ou horloge incorrecte.');
+ if(['evaluation','annual'].includes(p.type)&&(!Number.isSafeInteger(p.expiresAt)||p.expiresAt!==p.issuedAt+(p.type==='evaluation'?MONTH_MS:YEAR_MS)||now>=p.expiresAt))throw Error('Licence à durée limitée expirée.');
  if(p.type==='permanent'&&p.expiresAt!==null)throw Error('Licence invalide.');
  return p;
 }
@@ -58,4 +58,4 @@ function createLicense({device,readAll,writeAll,now=Date.now,monotonic=()=>perfo
  function assertWritable(){const s=status(true);if(!s.active)throw Error('Licence expirée ou verrouillée. Activez une licence pour modifier les données.');return s}
  return {status,activate,assertWritable};
 }
-module.exports={createLicense,verifyToken,TRIAL_MS,YEAR_MS,PRODUCT,PUBLIC_KEY};
+module.exports={createLicense,verifyToken,TRIAL_MS,YEAR_MS,MONTH_MS,PRODUCT,PUBLIC_KEY};
