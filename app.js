@@ -123,7 +123,15 @@ function render(){
  return '<div class=row><svg class=pic viewBox="0 0 80 60" fill="#26394f">'+(art[p[2]]||art[6])+'</svg><div class=info><span class=ref>'+esc(p[1])+(disk(p[2])?' · '+diskName(p[2])+(p[9]?' · M.2':''):'')+'</span><b>'+esc(p[0])+'</b>'+tag+'<small>'+(p[3]?models.slice(0,2).map(m=>modelBadge(p,m)).join('<br>'):'Compatibilité non renseignée')+'</small>'+more+stockLine(p,i)+'</div>'+(!demoMode?'<button class="'+(p[4]==null?'primary':'edit')+'" onclick="edit('+i+')">'+(p[4]==null?'Saisir le prix':'Modifier')+'</button>':'')+(p[4]==null?'':'<span class=price>'+money(p[4])+'</span><button class=add aria-label="Ajouter au devis" onclick="change('+i+',1)">+</button>')+'</div>'
  }).join('')||'<div class=empty>Aucune pièce trouvée. Vérifiez le modèle ou ajoutez une référence.</div>'
 }
-function change(i,d){if(!data[i]||busy)return;const n=(cart[i]||0)+d;if(d>0&&n>(data[i][6]||0))return alert('Stock insuffisant : '+data[i][1]);if(n>0)cart[i]=n;else delete cart[i];calc()}
+function stockError(p,wanted){return 'Stock insuffisant : '+(p?.[1]||'pièce inconnue')+' — Disponible : '+(p?.[6]??0)+' ; Demandé : '+wanted+'. '+((p?.[6]??0)===0?'Enregistrez une Entrée de stock si vous avez réellement la pièce.':'Réduisez la quantité du devis.')}
+function change(i,d){if(!data[i]||busy)return;const n=(cart[i]||0)+d;if(d>0&&n>(data[i][6]??0))return alert(stockError(data[i],n));if(n>0)cart[i]=n;else delete cart[i];calc()}
+function quickSale(i){
+ const p=data[i];if(!p||busy)return;
+ if(!(p[6]>0))return alert(stockError(p,1));
+ const entries=Object.entries(cart);
+ if(entries.length&&(entries.length!==1||Number(entries[0][0])!==i||entries[0][1]!==1)&&!confirm('Remplacer le devis actuel par une vente de 1 × '+p[1]+' ?'))return;
+ reset();cart[i]=1;calc();$('quote').scrollIntoView({behavior:'smooth'});$('checkout').focus({preventScroll:true});
+}
 function renderMargin(valid,total){
  let box=$('privateMargin')
  if(!box){
@@ -347,7 +355,7 @@ function stockSummary(){
 }
 function stockLine(p,i){
  const n=p[6]??0
- return '<div class=stockActions><strong style="color:'+(!n?'#b33526':n<=p[7]?'#995400':'#086556')+'">'+(!n?'Rupture · 0':(n<=p[7]?'Stock faible · ':'En stock · ')+n)+'</strong><button onclick="moveStock('+i+',1)">Entrée</button><button '+(!n?'disabled':'')+' onclick="moveStock('+i+',-1)">Sortie</button></div>'
+ return '<div class=stockActions><strong style="color:'+(!n?'#b33526':n<=p[7]?'#995400':'#086556')+'">'+(!n?'Rupture · 0':(n<=p[7]?'Stock faible · ':'En stock · ')+n)+'</strong><button onclick="moveStock('+i+',1)">Entrée</button><button '+(!n?'disabled':'')+' onclick="moveStock('+i+',-1)">Sortie</button><button class="primary" '+(!n?'disabled':'')+' onclick="quickSale('+i+')">Vendre</button></div>'
 }
 let moving,sign
 function moveStock(i,d){
@@ -462,7 +470,7 @@ function makeSale(parts,basket,name,labor,discount,now,id){
  if(!entries.length||![labor,discount].every(x=>Number.isFinite(x)&&x>=0))throw Error('Vérifiez le devis.');
  let rows=[];
  for(const [i,qty] of entries){
-  const p=parts[i];if(!p||!Number.isSafeInteger(qty)||qty<=0||qty>(p[6]||0))throw Error('Stock insuffisant : '+(p?.[1]||'pièce inconnue'));
+  const p=parts[i];if(!p||!Number.isSafeInteger(qty)||qty<=0||qty>(p[6]??0))throw Error(stockError(p,qty));
   rows.push({ref:p[1],name:p[0],qty,price:p[4],cost:p[5]??null});
  }
  const subtotal=rows.reduce((v,r)=>v+r.price*r.qty,0),total=subtotal+labor-discount;
@@ -494,10 +502,16 @@ $('checkout').onclick=async()=>{
  if(busy||!ready)return;
  calc();
  if($('printbtn').disabled)return alert('Vérifiez le devis.');
- const now=Date.now(),id='V-'+now+'-'+Math.random().toString(36).slice(2,8);
- let result;try{result=makeSale(mine,cart,$('client').value.trim(),Number($('labor').value),Number($('discount').value),now,id)}catch(e){return alert(e.message)}
- if(!confirm('Confirmer la vente de '+money(result.sale.total)+' ? Les pièces seront déduites du stock.'))return;
  $('checkout').disabled=true;
+ // Refresh the stock before validation; IndexedDB still protects the atomic write from races.
+ try{
+  const latest=await storage();
+  if(!Array.isArray(latest)||!latest.every(valid))throw Error('Stock indisponible.');
+  if(JSON.stringify(latest)!==JSON.stringify(mine)){mine=latest;rebuild();$('checkout').disabled=false;return alert('Le stock a changé. Vérifiez les quantités actualisées et confirmez à nouveau.')}
+ }catch(e){$('checkout').disabled=false;return alert('Impossible de relire le stock. Rechargez la page.')}
+ const now=Date.now(),id='V-'+now+'-'+Math.random().toString(36).slice(2,8);
+ let result;try{result=makeSale(mine,cart,$('client').value.trim(),Number($('labor').value),Number($('discount').value),now,id)}catch(e){$('checkout').disabled=false;return alert(e.message)}
+ if(!confirm('Confirmer la vente de '+money(result.sale.total)+' ? Les pièces seront déduites du stock.')){$('checkout').disabled=false;return;}
  try{if(await save(result.next,result.sale)){reset();$('client').value='';$('feedback').textContent='Vente '+id+' enregistrée. Stock et ventes du jour actualisés.'}}finally{$('checkout').disabled=false;}
 };
 window.addEventListener('focus',()=>{if(ready)readSales().then(x=>{sales=x;renderSalesSummary()}).catch(()=>{})});
