@@ -52,26 +52,30 @@ const demo=[]
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),money=n=>n.toLocaleString('fr-FR')+' DA',norm=s=>s.normalize('NFD').toLowerCase().replace(/[\u0300-\u036f\s_-]/g,'')
 const art=['','<rect x="5" y="6" width="70" height="46" rx="3"/><path fill="#7ec0ee" d="M9 10H71V47H9Z"/><path fill="#366394" d="M9 46 40 19 53 33 71 21V47H9"/>','<rect x="1" y="12" width="78" height="35" rx="4"/>'+Array.from({length:30},(_,i)=>'<rect fill="#a5b9cf" x="'+(5+i%10*7.2)+'" y="'+(16+Math.floor(i/10)*8)+'" width="5" height="5"/>').join('')+'<rect x="23" y="40" width="34" height="3" fill="white"/>','<path d="M5 15H26V9H50V15H75V48H5Z"/><path fill="#ff934d" d="M43 17 31 33H39L36 44 50 27H41Z"/>','<path fill="none" stroke="#24374a" stroke-width="4" d="M41 25C84 -12 77 56 57 50L46 49"/><rect x="5" y="10" width="39" height="34" rx="6"/><path stroke="#abc" stroke-width="3" d="M13 19H35M13 25H26"/>','<rect x="2" y="14" width="76" height="32" fill="#298473"/><path stroke="#ffbe44" stroke-width="5" d="M5 45H75"/><path stroke="#162d36" stroke-width="12" d="M14 21V38M31 21V38M48 21V38M65 21V38"/>','<path d="M40 4 72 20V42L40 58 8 42V20Z"/><path fill="none" stroke="white" d="M8 20 40 36 72 20M40 36V58"/>']
 
-let mine=[],official=[],data=[],cart={},filter=0,db,editing,ready=false
+let mine=[],official=[],data=[],cart={},filter=0,db,editing,ready=false,sales=[]
 const key=p=>norm(p[1]), source=p=>official.find(x=>norm(x.ref)===key(p))
 const valid=p=>Array.isArray(p)&&p.length>=5&&p.length<=11&&validDetails(p)&&(p[9]==null||p[9]===true&&[7,15].includes(p[2]))&&validStock(p)&&typeof p[3]==="string"&&p[3].length<=2000&&[0,1].every(i=>typeof p[i]==='string'&&norm(p[i])&&p[i].length<=2000)&&Number.isInteger(p[2])&&cats[p[2]]&&p[2]>0&&[p[4],p[5]??0].every(v=>Number.isInteger(v)&&v>=0&&v<=999999999)
-function storage(write){
+function storage(write,sale){
  return new Promise((resolve,reject)=>{
  const t=db.transaction('local',write?'readwrite':'readonly'),s=t.objectStore('local')
  const r=s.get('parts')
  if(write)r.onsuccess=()=>{
  if(JSON.stringify(r.result??[])!==JSON.stringify(mine)){reject(Error('stale'));t.abort();return}
  s.put(write,'parts')
+ if(sale){const sr=s.get('sales');sr.onsuccess=()=>s.put([sale,...(sr.result||[])],'sales')}
  }
  t.oncomplete=()=>resolve(r.result);t.onabort=()=>reject(t.error)
  })
+}
+function readSales(){
+ return new Promise((ok,fail)=>{const t=db.transaction('local','readonly'),r=t.objectStore('local').get('sales');t.oncomplete=()=>ok(r.result||[]);t.onabort=()=>fail(t.error)})
 }
 async function start(){
  try{
  db=await new Promise((ok,fail)=>{let r=indexedDB.open('LouestParts',1);r.onupgradeneeded=()=>r.result.createObjectStore('local');r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error)})
  let saved=await storage()
  if(!saved){saved=JSON.parse(localStorage.getItem('lp.parts')||'[]');if(!Array.isArray(saved)||!saved.every(valid))throw Error();await storage(saved)}
- mine=saved;ready=true
+ mine=saved;sales=await readSales();ready=true
  }catch{alert('Stockage local indisponible. Vos données existantes restent intactes.')}
 
  rebuild()
@@ -119,7 +123,7 @@ function render(){
  return '<div class=row><svg class=pic viewBox="0 0 80 60" fill="#26394f">'+(art[p[2]]||art[6])+'</svg><div class=info><span class=ref>'+esc(p[1])+(disk(p[2])?' · '+diskName(p[2])+(p[9]?' · M.2':''):'')+'</span><b>'+esc(p[0])+'</b>'+tag+'<small>'+(p[3]?models.slice(0,2).map(m=>modelBadge(p,m)).join('<br>'):'Compatibilité non renseignée')+'</small>'+more+stockLine(p,i)+'</div>'+(!demoMode?'<button class="'+(p[4]==null?'primary':'edit')+'" onclick="edit('+i+')">'+(p[4]==null?'Saisir le prix':'Modifier')+'</button>':'')+(p[4]==null?'':'<span class=price>'+money(p[4])+'</span><button class=add aria-label="Ajouter au devis" onclick="change('+i+',1)">+</button>')+'</div>'
  }).join('')||'<div class=empty>Aucune pièce trouvée. Vérifiez le modèle ou ajoutez une référence.</div>'
 }
-function change(i,d){cart[i]=(cart[i]||0)+d;if(!cart[i])delete cart[i];calc()}
+function change(i,d){if(!data[i]||busy)return;const n=(cart[i]||0)+d;if(d>0&&n>(data[i][6]||0))return alert('Stock insuffisant : '+data[i][1]);if(n>0)cart[i]=n;else delete cart[i];calc()}
 function renderMargin(valid,total){
  let box=$('privateMargin')
  if(!box){
@@ -262,15 +266,15 @@ $('rate').oninput=$('buy').oninput=()=>{
 }
 $('cost').oninput=()=>{$('rate').value='';margin()}
 let busy=false
-async function save(next){
+async function save(next,sale){
  if(busy)return
  if(!ready)return alert('Stockage indisponible.')
  if(data===demo&&Object.keys(cart).length&&!confirm('Quitter la démo et vider le devis fictif ?'))return
  busy=true
- try{await storage(next)}catch(err){return alert(err?.message==='stale'?'Stock modifié dans un autre onglet. Rechargez avant de réessayer.':'Enregistrement impossible. Exportez une sauvegarde.')}finally{busy=false}
+ try{await storage(next,sale)}catch(err){return alert(err?.message==='stale'?'Stock modifié dans un autre onglet. Rechargez avant de réessayer.':'Enregistrement impossible. Exportez une sauvegarde.')}finally{busy=false}
  $('movement').close()
  if(data===demo)reset()
- mine=next;$('availability').value='';$('mode').value='all';filter=0;$('q').value='';$('modal').close();rebuild();return true
+ mine=next;if(sale)sales=[sale,...sales];$('availability').value='';$('mode').value='all';filter=0;$('q').value='';$('modal').close();rebuild();return true
 }
 $('editor').onsubmit=e=>{
  e.preventDefault()
@@ -338,7 +342,8 @@ function stockSummary(){
  $('overview').innerHTML='<strong>Gestion du stock</strong><div><span>Références <b>'+mine.length+'</b></span><span>Unités <b>'+units+'</b></span><span>Stock faible <b>'+low+'</b></span><span>Ruptures <b>'+empty+'</b></span></div>'
  const missing=mine.filter(p=>p[6]&&p[5]==null).length
  $('overview').innerHTML+='<details><summary>Valeur du stock au prix d’achat</summary>'+money(mine.reduce((sum,p)=>sum+(p[6]||0)*(p[5]||0),0))+(missing?' · Hors '+missing+' référence(s) sans prix d’achat':'')+'</details>'
- $('status').textContent=ready?'Stock local · Un devis ne modifie pas les quantités.':'Stockage indisponible.'
+ renderSalesSummary()
+ $('status').textContent=ready?'Stock local · Seule une vente validée ou un mouvement modifie les quantités.':'Stockage indisponible.'
 }
 function stockLine(p,i){
  const n=p[6]??0
@@ -450,21 +455,50 @@ function listMoves(){
 $('history').onclick=()=>{$('logQuery').value='';listMoves();$('logbook').showModal()}
 $('logQuery').oninput=listMoves
 
-$('archive').insertAdjacentHTML('afterend','<button id=checkout class="wide dark">Sortir les pièces du devis</button><style>@media print{#checkout{display:none!important}}</style>')
-$('checkout').onclick=async()=>{
- calc()
- if($('printbtn').disabled)return alert('Vérifiez le devis.')
- const entries=Object.entries(cart)
- const short=entries.filter(([i,n])=>n>(data[i][6]||0))
- if(short.length)return alert('Stock insuffisant : '+short.map(([i])=>data[i][1]).join(', '))
- const lines=entries.map(([i,n])=>data[i][1]+' × '+n).join('\n')
- if(!confirm('Confirmer la sortie du stock ? Le panier sera vidé. Enregistrez votre devis avant de continuer.\n'+lines))return
- const now=Date.now()
- const next=mine.map((p,i)=>{
- const n=cart[i];if(!n)return p
- const copy=p.slice();copy[6]-=n;copy[8]=[...(p[8]||[]),[now,-n,'Sortie devis '+now]]
- return copy
- })
- if(await save(next)){reset();$('client').value='';$('feedback').textContent='Sortie enregistrée dans le journal.'}
+// Sales are stored in the same IndexedDB transaction as stock movements.
+function dayKey(t){const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function makeSale(parts,basket,name,labor,discount,now,id){
+ const entries=Object.entries(basket);
+ if(!entries.length||![labor,discount].every(x=>Number.isFinite(x)&&x>=0))throw Error('Vérifiez le devis.');
+ let rows=[];
+ for(const [i,qty] of entries){
+  const p=parts[i];if(!p||!Number.isSafeInteger(qty)||qty<=0||qty>(p[6]||0))throw Error('Stock insuffisant : '+(p?.[1]||'pièce inconnue'));
+  rows.push({ref:p[1],name:p[0],qty,price:p[4],cost:p[5]??null});
+ }
+ const subtotal=rows.reduce((v,r)=>v+r.price*r.qty,0),total=subtotal+labor-discount;
+ if(!Number.isFinite(total)||total<0)throw Error('Montant incorrect.');
+ const purchase=rows.every(r=>r.cost!==null)?rows.reduce((v,r)=>v+r.cost*r.qty,0):null;
+ const sale={id,time:now,day:dayKey(now),name:name||'Comptoir',rows,subtotal,labor,discount,total,purchase};
+ const next=parts.map((p,i)=>{const qty=basket[i];if(!qty)return p;const copy=p.slice();copy[6]-=qty;copy[8]=[...(p[8]||[]),[now,-qty,'Vente '+id]];return copy;});
+ return {sale,next};
 }
+function salesStats(day){const rows=sales.filter(s=>s.day===day);
+ return {count:rows.length,total:rows.reduce((v,s)=>v+s.total,0),units:rows.reduce((v,s)=>v+s.rows.reduce((a,r)=>a+r.qty,0),0),gross:rows.every(s=>s.purchase!==null)?rows.reduce((v,s)=>v+s.subtotal-s.discount-s.purchase,0):null};
+}
+function renderSalesSummary(){
+ const box=$('saleOverview');if(!box)return;const s=salesStats(dayKey(Date.now()));
+ box.innerHTML='<strong>Ventes du jour</strong><div class="saleNumbers"><span>Chiffre d’affaires <b>'+money(s.total)+'</b></span><span>Ventes <b>'+s.count+'</b></span><span>Pièces vendues <b>'+s.units+'</b></span><span>Marge brute pièces (hors main-d’œuvre) <b>'+(s.gross===null?'Prix d’achat à compléter':money(s.gross))+'</b></span></div>';
+}
+$('overview').insertAdjacentHTML('afterend',`<section id="salesPanel"><div id="saleOverview"></div><button id="salesHistory">Historique des ventes</button></section><dialog id="salesDialog"><div class="line"><h2>Historique des ventes</h2><button class="end" onclick="$('salesDialog').close()">Fermer</button></div><label>Jour <input type="date" id="salesDay"></label><button id="allSales">Toutes les dates</button><div id="salesRows"></div><p id="salesTotal"></p></dialog><style>#salesPanel{background:#fff;border:1px solid #e0e5ed;border-radius:13px;padding:16px;margin:12px 0}#saleOverview strong{font-size:19px} .saleNumbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;margin:12px 0} .saleNumbers span{font-size:12px;color:#596b82} .saleNumbers b{display:block;font-size:19px;color:#086556;margin-top:5px}#salesRows article{border-bottom:1px solid #ddd;padding:12px 0}#salesDialog{max-height:90dvh;overflow:auto}#checkout{margin:8px 0}@media print{#salesPanel,#checkout,#salesDialog{display:none!important}}</style>`);
+async function listSales(){
+ try{sales=await readSales()}catch{return alert('Historique indisponible.')}
+ renderSalesSummary();
+ const day=$('salesDay').value,rows=sales.filter(s=>!day||s.day===day);
+ $('salesRows').innerHTML=rows.map(s=>'<article><b>'+esc(s.id)+' · '+esc(s.name)+'</b><br><small>'+esc(new Date(s.time).toLocaleString('fr-FR'))+'</small><br>'+s.rows.map(r=>esc(r.name)+' · '+esc(r.ref)+' × '+r.qty+' — '+money(r.price*r.qty)).join('<br>')+'<br><small>Main-d’œuvre '+money(s.labor)+' · Remise '+money(s.discount)+'</small><br><b>Total '+money(s.total)+'</b></article>').join('')||'Aucune vente.';
+ $('salesTotal').textContent=rows.length+' vente(s) · Total : '+money(rows.reduce((v,s)=>v+s.total,0));
+}
+$('salesHistory').onclick=()=>{if(!ready)return alert('Stockage indisponible.');$('salesDay').value=dayKey(Date.now());$('salesDialog').showModal();listSales()};
+$('salesDay').onchange=listSales;$('allSales').onclick=()=>{$('salesDay').value='';listSales()};
+$('archive').insertAdjacentHTML('afterend','<button id=checkout class="wide dark">Valider la vente · Déduire du stock</button>');
+$('checkout').onclick=async()=>{
+ if(busy||!ready)return;
+ calc();
+ if($('printbtn').disabled)return alert('Vérifiez le devis.');
+ const now=Date.now(),id='V-'+now+'-'+Math.random().toString(36).slice(2,8);
+ let result;try{result=makeSale(mine,cart,$('client').value.trim(),Number($('labor').value),Number($('discount').value),now,id)}catch(e){return alert(e.message)}
+ if(!confirm('Confirmer la vente de '+money(result.sale.total)+' ? Les pièces seront déduites du stock.'))return;
+ $('checkout').disabled=true;
+ try{if(await save(result.next,result.sale)){reset();$('client').value='';$('feedback').textContent='Vente '+id+' enregistrée. Stock et ventes du jour actualisés.'}}finally{$('checkout').disabled=false;}
+};
+window.addEventListener('focus',()=>{if(ready)readSales().then(x=>{sales=x;renderSalesSummary()}).catch(()=>{})});
 start()
