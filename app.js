@@ -1,11 +1,11 @@
-const $=id=>document.getElementById(id),cats=['Toutes','Écrans','Claviers','Batteries','Chargeurs','Mémoire','Autres','SSD','Cartes mères','Ventilateurs','Charnières','Nappes','Connecteurs','Coques'],A='Atlas Pro 14',B='Nova Book 15',C='Atlas Air 14'
-const demo=[['Écran 14″ Full HD IPS','LCD-140',1,A+', '+C,8500],['Clavier AZERTY rétroéclairé','KEY-14',2,A,2500],['Batterie à 3 cellules · 42 Wh','BAT-42',3,A+', '+B,5000],['Chargeur USB-C · 65 W','AC-65',4,A+', '+B+', '+C,2000],['Mémoire RAM DDR4 de 8 Go','RAM-08',5,B+', '+C,3500],['Écran 15,6″ Full HD','LCD-156',1,B,9800]]
+const $=id=>document.getElementById(id),cats=['Toutes','Dalle','Claviers','Batterie','Chargeurs','RAM','Autres','SSD','Cartes mères','Ventilateurs','Charnières','Nappes','Connecteurs','Coques','Disque dur (HDD)']
+const demo=[]
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),money=n=>n.toLocaleString('fr-FR')+' DA',norm=s=>s.normalize('NFD').toLowerCase().replace(/[\u0300-\u036f\s_-]/g,'')
 const art=['','<rect x="5" y="6" width="70" height="46" rx="3"/><path fill="#7ec0ee" d="M9 10H71V47H9Z"/><path fill="#366394" d="M9 46 40 19 53 33 71 21V47H9"/>','<rect x="1" y="12" width="78" height="35" rx="4"/>'+Array.from({length:30},(_,i)=>'<rect fill="#a5b9cf" x="'+(5+i%10*7.2)+'" y="'+(16+Math.floor(i/10)*8)+'" width="5" height="5"/>').join('')+'<rect x="23" y="40" width="34" height="3" fill="white"/>','<path d="M5 15H26V9H50V15H75V48H5Z"/><path fill="#ff934d" d="M43 17 31 33H39L36 44 50 27H41Z"/>','<path fill="none" stroke="#24374a" stroke-width="4" d="M41 25C84 -12 77 56 57 50L46 49"/><rect x="5" y="10" width="39" height="34" rx="6"/><path stroke="#abc" stroke-width="3" d="M13 19H35M13 25H26"/>','<rect x="2" y="14" width="76" height="32" fill="#298473"/><path stroke="#ffbe44" stroke-width="5" d="M5 45H75"/><path stroke="#162d36" stroke-width="12" d="M14 21V38M31 21V38M48 21V38M65 21V38"/>','<path d="M40 4 72 20V42L40 58 8 42V20Z"/><path fill="none" stroke="white" d="M8 20 40 36 72 20M40 36V58"/>']
 
 let mine=[],official=[],data=[],cart={},filter=0,db,editing,ready=false
 const key=p=>norm(p[1]), source=p=>official.find(x=>norm(x.ref)===key(p))
-const valid=p=>Array.isArray(p)&&p.length>=5&&p.length<=6&&[0,1,3].every(i=>typeof p[i]==='string'&&norm(p[i])&&p[i].length<=2000)&&Number.isInteger(p[2])&&cats[p[2]]&&p[2]>0&&[p[4],p[5]??0].every(v=>Number.isInteger(v)&&v>=0&&v<=999999999)
+const valid=p=>Array.isArray(p)&&p.length>=5&&p.length<=9&&validStock(p)&&[0,1,3].every(i=>typeof p[i]==='string'&&norm(p[i])&&p[i].length<=2000)&&Number.isInteger(p[2])&&cats[p[2]]&&p[2]>0&&[p[4],p[5]??0].every(v=>Number.isInteger(v)&&v>=0&&v<=999999999)
 function storage(write){
  return new Promise((resolve,reject)=>{
  const t=db.transaction('local',write?'readwrite':'readonly'),s=t.objectStore('local')
@@ -20,18 +20,18 @@ async function start(){
  if(!saved){saved=JSON.parse(localStorage.getItem('lp.parts')||'[]');if(!Array.isArray(saved)||!saved.every(valid))throw Error();await storage(saved)}
  mine=saved;ready=true
  }catch{alert('Stockage local indisponible. Vos données existantes restent intactes.')}
- try{const res=await fetch('./catalog.json',{cache:'no-cache'});if(!res.ok)throw Error();official=await res.json()}catch{official=[]}
+
  rebuild()
 }
 function rebuild(){
  const items=Object.entries(cart).map(([i,k])=>[key(data[i]),k])
- data=$('mode').value==='demo'?demo:$('mode').value==='user'?[...mine]:[...mine,...official.filter(o=>!mine.some(p=>key(p)===norm(o.ref))).map(o=>[o.name,o.ref,o.category,o.models.join(', '),null])]
+ data=[...mine]
  cart={};for(const [id,n] of items){let i=data.findIndex(p=>key(p)===id);if(i>=0&&data[i][4]!=null)cart[i]=n}
  $('suggestions').replaceChildren(...[...new Set(data.flatMap(p=>[p[1],...p[3].split(',').map(x=>x.trim())]))].map(s=>new Option(s,s)))
  render();calc()
 }
 function searchPart(p,term,words){
- const fields=[p[0],p[1],cats[p[2]]].map(norm)
+ const fields=[p[0],p[1],cats[p[2]],({1:'Écran LCD',5:'Mémoire',3:'Batteries'})[p[2]]||''].map(norm)
  const models=p[3].split(',').map(m=>m.trim())
  const remaining=words.filter(w=>!fields.some(f=>f.includes(w)))
  const score=m=>norm(m)===term?3:norm(m).includes(term)?2:remaining.every(w=>norm(m).includes(w))?1:0
@@ -42,8 +42,8 @@ function searchPart(p,term,words){
 function render(){
  const demoMode=data===demo
  $('notice').hidden=!demoMode
- $('status').textContent=demoMode?'':$('mode').value==='user'?'Pièces enregistrées sur cet appareil uniquement.':(official.length?'Catalogue Dell et pièces personnelles. Vérifiez la variante exacte du PC avant commande.':'Catalogue Dell indisponible. Seules vos pièces locales sont affichées.')
- $('filters').innerHTML=cats.map((c,i)=>!i||data.some(p=>p[2]===i)?'<button class="'+(i===filter?'active':'')+'" onclick="filter='+i+';render()">'+c+'</button>':'').join('')
+ stockSummary()
+ $('filters').innerHTML=cats.map((c,i)=>[0,1,3,5,7,14].includes(i)||data.some(p=>p[2]===i)?'<button class="'+(i===filter?'active':'')+'" onclick="filter='+i+';render()">'+c+'</button>':'').join('')
  const term=norm($('q').value)
  const words=$('q').value.split(/\s+/).map(norm).filter(Boolean)
  const order=Number($('sort').value)
@@ -60,7 +60,7 @@ function render(){
  let confirmed=!demoMode&&o&&p[3]===o.models.join(', ')&&p[2]===o.category&&p[0]===o.name
  let tag=confirmed?'<a target="_blank" rel="noopener" href="'+o.source+'">Compatibilité Dell ↗</a>':demoMode?'':'<small>Fiche personnelle · À vérifier</small>'
  let more=models.length>2?'<details><summary>Voir les '+models.length+' modèles</summary><div>'+models.map(esc).join('<br>')+'</div></details>':''
- return '<div class=row><svg class=pic viewBox="0 0 80 60" fill="#26394f">'+(art[p[2]]||art[6])+'</svg><div class=info><span class=ref>'+esc(p[1])+'</span><b>'+esc(p[0])+'</b>'+tag+'<small>'+models.slice(0,2).map(esc).join(' · ')+'</small>'+more+'</div>'+(!demoMode?'<button class="'+(p[4]==null?'primary':'edit')+'" onclick="edit('+i+')">'+(p[4]==null?'Saisir le prix':'Modifier')+'</button>':'')+(p[4]==null?'':'<span class=price>'+money(p[4])+'</span><button class=add aria-label="Ajouter au devis" onclick="change('+i+',1)">+</button>')+'</div>'
+ return '<div class=row><svg class=pic viewBox="0 0 80 60" fill="#26394f">'+(art[p[2]]||art[6])+'</svg><div class=info><span class=ref>'+esc(p[1])+'</span><b>'+esc(p[0])+'</b>'+tag+'<small>'+models.slice(0,2).map(esc).join(' · ')+'</small>'+more+stockLine(p,i)+'</div>'+(!demoMode?'<button class="'+(p[4]==null?'primary':'edit')+'" onclick="edit('+i+')">'+(p[4]==null?'Saisir le prix':'Modifier')+'</button>':'')+(p[4]==null?'':'<span class=price>'+money(p[4])+'</span><button class=add aria-label="Ajouter au devis" onclick="change('+i+',1)">+</button>')+'</div>'
  }).join('')||'<div class=empty>Aucune pièce trouvée. Vérifiez le modèle ou ajoutez une référence.</div>'
 }
 function change(i,d){cart[i]=(cart[i]||0)+d;if(!cart[i])delete cart[i];calc()}
@@ -110,10 +110,12 @@ let fields=['part','code','category','models','cost']
 function edit(i){
  if(!ready)return alert('Stockage local indisponible. Réessayez après le chargement.')
  editing=data[i]
- const p=editing||['','',1,'',''],fixed=source(p)
+ const p=editing||['','',filter||1,'',''],fixed=source(p)
  $('heading').textContent=!editing?'Ajouter une pièce':p[4]==null?'Définir le prix':'Modifier la pièce'
  fields.forEach((f,j)=>{$(f).value=p[j]??'';$(f).disabled=!!fixed&&j<4&&p[3]===fixed.models.join(', ')&&p[0]===fixed.name&&p[2]===fixed.category})
  $('buy').value=p[5]??'';$('rate').value='';$('remove').hidden=!mine.includes(editing)
+ $('initial').value=p[6]??0;$('initial').disabled=!!editing
+ $('threshold').value=p[7]??0
  margin();$('modal').showModal()
 }
 function margin(){
@@ -125,16 +127,22 @@ $('rate').oninput=$('buy').oninput=()=>{
  margin()
 }
 $('cost').oninput=()=>{$('rate').value='';margin()}
+let busy=false
 async function save(next){
+ if(busy)return
  if(!ready)return alert('Stockage indisponible.')
  if(data===demo&&Object.keys(cart).length&&!confirm('Quitter la démo et vider le devis fictif ?'))return
- try{await storage(next)}catch{return alert('Enregistrement impossible. Exportez une sauvegarde.')}
+ busy=true
+ try{await storage(next)}catch{return alert('Enregistrement impossible. Exportez une sauvegarde.')}finally{busy=false}
+ $('movement').close()
  if(data===demo)reset()
  mine=next;$('mode').value='all';filter=0;$('q').value='';$('modal').close();rebuild()
 }
 $('editor').onsubmit=e=>{
  e.preventDefault()
  let p=fields.map(f=>$(f).value.trim());p[2]=+p[2];p[4]=+p[4];p[5]=$('buy').value?+$('buy').value:null
+ p[6]=editing?.[6]??+$('initial').value;p[7]=+$('threshold').value
+ p[8]=editing?.[8]??(p[6]?[[Date.now(),p[6],'Stock initial']]:[])
  if(!valid(p)||p[3].split(',').some(m=>!m.trim()))return alert('Vérifiez les champs et les modèles.')
  if(mine.some(r=>r!==editing&&key(r)===key(p))||(source(p)&&(!editing||key(editing)!==key(p))))return alert('Cette référence existe déjà. Modifiez sa fiche.')
  let next=mine.slice(),i=next.indexOf(editing);next[i<0?next.length:i]=p;save(next)
@@ -154,5 +162,66 @@ $('file').onchange=async e=>{
  for(let p of rows){if(merged.has(key(p)))dup++;merged.set(key(p),p)}
  if(confirm('Importer '+rows.length+' fiche(s) ? Références locales remplacées : '+dup+'.'))await save([...merged.values()])
  }catch{alert('Sauvegarde JSON invalide, trop grande ou contenant des doublons.')}
+}
+
+function validStock(p){
+ return [p[6]??0,p[7]??0].every(n=>Number.isInteger(n)&&n>=0&&n<=999999999)&&
+ (p[8]===undefined||Array.isArray(p[8])&&p[8].every(m=>Array.isArray(m)&&Number.isSafeInteger(m[0])&&Number.isSafeInteger(m[1])&&typeof m[2]==='string'))
+}
+$('mode').replaceChildren(new Option('Catalogue','all'))
+$('mode').hidden=true
+$('notice').textContent=''
+$('status').insertAdjacentHTML('beforebegin',`
+<style>
+#overview{padding:16px;background:#173650;color:white;border-radius:13px;margin:14px 0;line-height:1.65}
+#overview div{display:flex;gap:8px 20px;flex-wrap:wrap}
+#overview b{color:#ffba80}
+.stockActions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:9px;font-size:13px}
+.stockActions button{padding:6px 9px;font-size:13px}
+#movement,#modal{max-height:92dvh;overflow:auto}
+#journal{max-height:190px;overflow:auto;font-size:14px;overflow-wrap:anywhere}
+#journal div{border-bottom:1px solid #dee5ec;padding:9px 0}
+@media print{#overview,.stockActions{display:none}}
+</style><div id=overview aria-live=polite></div>`)
+const numberField=(id,label)=>'<label>'+label+'<input required type=number min=0 max=999999999 step=1 id='+id+'></label>'
+$('gain').insertAdjacentHTML('beforebegin','<div class=line>'+numberField('initial','Quantité en stock')+numberField('threshold','Seuil d’alerte')+'</div>')
+document.body.insertAdjacentHTML('beforeend',`
+<dialog id=movement><form id=moveForm>
+<div class=line><h2 id=direction></h2><button type=button class=end onclick="$('movement').close()">✕</button></div>
+<p id=balance></p>
+<label>Quantité<input id=units type=number min=1 step=1 required></label>
+<label>Motif (facultatif)<input id=reason maxlength=120 placeholder="Achat, vente, retour…"></label>
+<button class="wide primary">Valider le mouvement</button>
+<h3>Historique de la pièce</h3><div id=journal></div></form></dialog>`)
+function stockSummary(){
+ const units=mine.reduce((n,p)=>n+(p[6]??0),0)
+ const empty=mine.filter(p=>!p[6]).length
+ const low=mine.filter(p=>p[6]>0&&p[6]<=p[7]).length
+ $('overview').innerHTML='<strong>Gestion du stock</strong><div><span>Références <b>'+mine.length+'</b></span><span>Unités <b>'+units+'</b></span><span>Stock faible <b>'+low+'</b></span><span>Ruptures <b>'+empty+'</b></span></div>'
+ $('status').textContent=ready?'Stock local · Un devis ne modifie pas les quantités.':'Stockage indisponible.'
+}
+function stockLine(p,i){
+ const n=p[6]??0
+ return '<div class=stockActions><strong style="color:'+(!n?'#b33526':n<=p[7]?'#995400':'#086556')+'">'+(!n?'Rupture · 0':(n<=p[7]?'Stock faible · ':'En stock · ')+n)+'</strong><button onclick="moveStock('+i+',1)">Entrée</button><button '+(!n?'disabled':'')+' onclick="moveStock('+i+',-1)">Sortie</button></div>'
+}
+let moving,sign
+function moveStock(i,d){
+ moving=data[i];sign=d
+ const n=moving[6]??0
+ $('direction').textContent=d>0?'Entrée en stock':'Sortie de stock'
+ $('balance').textContent=moving[1]+' · '+moving[0]+' · Disponible : '+n
+ $('units').max=d>0?999999999-n:n
+ $('units').value=1;$('reason').value=''
+ $('journal').innerHTML=[...(moving[8]||[])].reverse().map(([date,delta,note])=>'<div>'+new Date(date).toLocaleString('fr-FR')+' · <b>'+(delta>0?'+':'')+delta+'</b> '+esc(note)+'</div>').join('')||'Aucun mouvement.'
+ $('movement').showModal()
+}
+$('moveForm').onsubmit=e=>{
+ e.preventDefault()
+ const delta=sign*Number($('units').value),p=moving.slice()
+ if(!mine.includes(moving)||!Number.isInteger(delta)||!delta)return
+ p[5]??=null;p[6]=(p[6]??0)+delta;p[7]??=0
+ p[8]=[...(p[8]||[]),[Date.now(),delta,$('reason').value.trim()]]
+ if(!valid(p))return alert('Quantité incorrecte.')
+ save(mine.map(old=>old===moving?p:old))
 }
 start()
