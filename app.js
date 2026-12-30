@@ -260,7 +260,7 @@ function edit(i){
  }
  visibleFields=[];draft={...infoOf(p)};if(!editing&&filter===7&&facets.capacity)draft['Capacité (Go)']=facets.capacity;confirmedModels=new Set(p[10]?.checked||[]);drawChecks()
  $('category').onchange()
- $('initial').value=p[6]??0;$('initial').disabled=!!editing
+ $('initial').value=editing?(p[6]??0):'';$('initial').disabled=!!editing;$('entryFromEditor').hidden=!editing;$('initialHint').textContent=editing?'Quantité actuelle. Pour un achat ou un réapprovisionnement, utilisez Entrée de stock.':'Saisissez le nombre de pièces physiquement disponibles (0 si aucune).';
  $('threshold').value=p[7]??0
  checkRef();margin();$('modal').showModal();$('modal').scrollTop=0
 }
@@ -287,6 +287,7 @@ async function save(next,sale){
 $('editor').onsubmit=e=>{
  e.preventDefault()
  let p=fields.map(f=>$(f).value.trim());p[2]=+p[2]===7?diskId():+p[2];p[4]=+p[4];p[5]=$('buy').value?+$('buy').value:null
+ if(!editing&&$('initial').value.trim()==='')return alert('Indiquez la quantité réelle en stock.');
  p[6]=editing?.[6]??+$('initial').value;p[7]=+$('threshold').value
  p[8]=editing?.[8]??(p[6]?[[Date.now(),p[6],'Stock initial']]:[])
  if([7,15].includes(p[2])&&formDisk.size==='M.2')p[9]=true
@@ -334,7 +335,8 @@ $('status').insertAdjacentHTML('beforebegin',`
 @media print{#overview,.stockActions{display:none}}
 </style><div id=overview aria-live=polite></div>`)
 const numberField=(id,label)=>'<label>'+label+'<input required type=number min=0 max=999999999 step=1 id='+id+'></label>'
-$('gain').insertAdjacentHTML('beforebegin','<div class=line>'+numberField('initial','Quantité en stock')+numberField('threshold','Seuil d’alerte')+'</div>')
+$('gain').insertAdjacentHTML('beforebegin','<div class=line>'+numberField('initial','Quantité réelle en stock *')+numberField('threshold','Seuil d’alerte')+'</div><small id=initialHint></small><button type=button class="wide primary" id=entryFromEditor hidden>＋ Entrée de stock (achat)</button>')
+$('entryFromEditor').onclick=()=>{const i=data.indexOf(editing);if(i<0)return alert('Référence introuvable.');$('modal').close();moveStock(i,1)}
 document.body.insertAdjacentHTML('beforeend',`
 <dialog id=movement><form id=moveForm>
 <div class=line><h2 id=direction></h2><button type=button class=end onclick="$('movement').close()">✕</button></div>
@@ -355,7 +357,7 @@ function stockSummary(){
 }
 function stockLine(p,i){
  const n=p[6]??0
- return '<div class=stockActions><strong style="color:'+(!n?'#b33526':n<=p[7]?'#995400':'#086556')+'">'+(!n?'Rupture · 0':(n<=p[7]?'Stock faible · ':'En stock · ')+n)+'</strong><button onclick="moveStock('+i+',1)">Entrée</button><button '+(!n?'disabled':'')+' onclick="moveStock('+i+',-1)">Sortie</button><button class="primary" '+(!n?'disabled':'')+' onclick="quickSale('+i+')">Vendre</button></div>'
+ return '<div class=stockActions><strong style="color:'+(!n?'#b33526':n<=p[7]?'#995400':'#086556')+'">'+(!n?'Rupture · 0':(n<=p[7]?'Stock faible · ':'En stock · ')+n)+'</strong><button onclick="moveStock('+i+',1)">＋ Entrée (achat)</button><button '+(!n?'disabled':'')+' onclick="moveStock('+i+',-1)">Sortie</button><button class="primary" '+(!n?'disabled':'')+' onclick="quickSale('+i+')">Vendre</button></div>'
 }
 let moving,sign
 function stockQuantity(p){
@@ -539,7 +541,13 @@ $('checkout').onclick=async()=>{
   if(JSON.stringify(latest)!==JSON.stringify(mine)){mine=latest;rebuild();$('checkout').disabled=false;return alert('Le stock a changé. Vérifiez les quantités actualisées et confirmez à nouveau.')}
  }catch(e){$('checkout').disabled=false;return alert('Impossible de relire le stock. Rechargez la page.')}
  const now=Date.now(),id='V-'+now+'-'+Math.random().toString(36).slice(2,8);
- let result;try{result=makeSale(mine,cart,$('client').value.trim(),Number($('labor').value),Number($('discount').value),now,id)}catch(e){$('checkout').disabled=false;return alert(e.message)}
+ let result;try{result=makeSale(mine,cart,$('client').value.trim(),Number($('labor').value),Number($('discount').value),now,id)}catch(e){
+ $('checkout').disabled=false;
+ const shortage=Object.entries(cart).find(([i,n])=>mine[i]&&n>(mine[i][6]??0));
+ if(shortage&&confirm(e.message+'\n\nAvez-vous réellement cette pièce et souhaitez-vous enregistrer une entrée de stock maintenant ?'))moveStock(Number(shortage[0]),1);
+ else if(!shortage)alert(e.message);
+ return;
+ }
  if(!confirm('Confirmer la vente de '+money(result.sale.total)+' ? Les pièces seront déduites du stock.')){$('checkout').disabled=false;return;}
  try{if(await save(result.next,result.sale)){reset();$('client').value='';$('feedback').textContent='Vente '+id+' enregistrée. Stock et ventes du jour actualisés.'}}finally{$('checkout').disabled=false;}
 };
