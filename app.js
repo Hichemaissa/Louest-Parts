@@ -7,11 +7,15 @@ const art=['','<rect x="5" y="6" width="70" height="46" rx="3"/><path fill="#7ec
 
 let mine=[],official=[],data=[],cart={},filter=0,db,editing,ready=false
 const key=p=>norm(p[1]), source=p=>official.find(x=>norm(x.ref)===key(p))
-const valid=p=>Array.isArray(p)&&p.length>=5&&p.length<=10&&(p[9]==null||p[9]===true&&[7,15].includes(p[2]))&&validStock(p)&&[0,1,3].every(i=>typeof p[i]==='string'&&norm(p[i])&&p[i].length<=2000)&&Number.isInteger(p[2])&&cats[p[2]]&&p[2]>0&&[p[4],p[5]??0].every(v=>Number.isInteger(v)&&v>=0&&v<=999999999)
+const valid=p=>Array.isArray(p)&&p.length>=5&&p.length<=11&&validDetails(p)&&(p[9]==null||p[9]===true&&[7,15].includes(p[2]))&&validStock(p)&&typeof p[3]==="string"&&p[3].length<=2000&&[0,1].every(i=>typeof p[i]==='string'&&norm(p[i])&&p[i].length<=2000)&&Number.isInteger(p[2])&&cats[p[2]]&&p[2]>0&&[p[4],p[5]??0].every(v=>Number.isInteger(v)&&v>=0&&v<=999999999)
 function storage(write){
  return new Promise((resolve,reject)=>{
  const t=db.transaction('local',write?'readwrite':'readonly'),s=t.objectStore('local')
- const r=write?s.put(write,'parts'):s.get('parts')
+ const r=s.get('parts')
+ if(write)r.onsuccess=()=>{
+ if(JSON.stringify(r.result??[])!==JSON.stringify(mine)){reject(Error('stale'));t.abort();return}
+ s.put(write,'parts')
+ }
  t.oncomplete=()=>resolve(r.result);t.onabort=()=>reject(t.error)
  })
 }
@@ -33,7 +37,7 @@ function rebuild(){
  render();calc()
 }
 function searchPart(p,term,words){
- const fields=[p[0],p[1],disk(p[2])?'Disque dur '+diskName(p[2])+(p[9]?' M.2 M2':''):cats[p[2]],({1:'Écran LCD',5:'Mémoire',3:'Batteries'})[p[2]]||''].map(norm)
+ const fields=[p[0],p[1],specsText(p),...Object.values(infoOf(p)),disk(p[2])?'Disque dur '+diskName(p[2])+(p[9]?' M.2 M2':''):cats[p[2]],({1:'Écran LCD',5:'Mémoire',3:'Batteries'})[p[2]]||''].map(norm)
  const models=p[3].split(',').map(m=>m.trim())
  const remaining=words.filter(w=>!fields.some(f=>f.includes(w)))
  const score=m=>norm(m)===term?3:norm(m).includes(term)?2:remaining.every(w=>norm(m).includes(w))?1:0
@@ -45,13 +49,15 @@ function render(){
  const demoMode=data===demo
  $('notice').hidden=!demoMode
  stockSummary()
- $('filters').innerHTML=cats.map((c,i)=>[0,1,3,5,7].includes(i)||(!disk(i)&&data.some(p=>p[2]===i))?'<button class="'+(i===filter?'active':'')+'" onclick="filter='+i+';subtype=0;m2Only=false;render()">'+(i===7?'Disque dur':c)+'</button>':'').join('')
+ $('filters').innerHTML=cats.map((c,i)=>[0,1,2,3,4,5,7,13].includes(i)||(!disk(i)&&data.some(p=>p[2]===i))?'<button class="'+(i===filter?'active':'')+'" onclick="filter='+i+';subtype=0;m2Only=false;render()">'+(i===7?'Disque dur':c)+'</button>':'').join('')
  if(filter===7)$('filters').innerHTML+='<div style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px">'+[7,15,14].map(id=>'<button class="'+(subtype===id?'active':'')+'" onclick="subtype=subtype==='+id+'?0:'+id+';if(subtype===14)m2Only=false;render()">'+diskName(id)+'</button>').join('')+'<button class="'+(m2Only?'active':'')+'" onclick="m2Only=!m2Only;if(subtype===14)subtype=0;render()">M.2</button></div>'
  const term=norm($('q').value)
  const words=$('q').value.split(/\s+/).map(norm).filter(Boolean)
  const order=Number($('sort').value)
  let list=[]
  data.forEach((p,i)=>{
+   const a=$('availability').value,n=p[6]||0
+   if(a==="in"&&!n||a==="out"&&n||a==="low"&&(!n||n>(p[7]||0)))return
    if(filter===7?(!disk(p[2])||(m2Only&&p[9]!==true)||(subtype&&subtype!==p[2])):filter&&p[2]!==filter)return
    const match=searchPart(p,term,words)
    if(match)list.push({p,i,...match})
@@ -61,9 +67,9 @@ function render(){
  $('results').innerHTML=list.map(({p,i,models})=>{
  let o=source(p)
  let confirmed=!demoMode&&o&&p[3]===o.models.join(', ')&&p[2]===o.category&&p[0]===o.name
- let tag=confirmed?'<a target="_blank" rel="noopener" href="'+o.source+'">Compatibilité Dell ↗</a>':demoMode?'':'<small>Fiche personnelle · À vérifier</small>'
- let more=models.length>2?'<details><summary>Voir les '+models.length+' modèles</summary><div>'+models.map(esc).join('<br>')+'</div></details>':''
- return '<div class=row><svg class=pic viewBox="0 0 80 60" fill="#26394f">'+(art[p[2]]||art[6])+'</svg><div class=info><span class=ref>'+esc(p[1])+(disk(p[2])?' · '+diskName(p[2])+(p[9]?' · M.2':''):'')+'</span><b>'+esc(p[0])+'</b>'+tag+'<small>'+models.slice(0,2).map(esc).join(' · ')+'</small>'+more+stockLine(p,i)+'</div>'+(!demoMode?'<button class="'+(p[4]==null?'primary':'edit')+'" onclick="edit('+i+')">'+(p[4]==null?'Saisir le prix':'Modifier')+'</button>':'')+(p[4]==null?'':'<span class=price>'+money(p[4])+'</span><button class=add aria-label="Ajouter au devis" onclick="change('+i+',1)">+</button>')+'</div>'
+ let tag='<small>'+esc(specsText(p))+'</small>'
+ let more=models.length>2?'<details><summary>Voir les '+models.length+' modèles</summary><div>'+models.map(m=>modelBadge(p,m)).join('<br>')+'</div></details>':''
+ return '<div class=row><svg class=pic viewBox="0 0 80 60" fill="#26394f">'+(art[p[2]]||art[6])+'</svg><div class=info><span class=ref>'+esc(p[1])+(disk(p[2])?' · '+diskName(p[2])+(p[9]?' · M.2':''):'')+'</span><b>'+esc(p[0])+'</b>'+tag+'<small>'+(p[3]?models.slice(0,2).map(m=>modelBadge(p,m)).join('<br>'):'Compatibilité non renseignée')+'</small>'+more+stockLine(p,i)+'</div>'+(!demoMode?'<button class="'+(p[4]==null?'primary':'edit')+'" onclick="edit('+i+')">'+(p[4]==null?'Saisir le prix':'Modifier')+'</button>':'')+(p[4]==null?'':'<span class=price>'+money(p[4])+'</span><button class=add aria-label="Ajouter au devis" onclick="change('+i+',1)">+</button>')+'</div>'
  }).join('')||'<div class=empty>Aucune pièce trouvée. Vérifiez le modèle ou ajoutez une référence.</div>'
 }
 function change(i,d){cart[i]=(cart[i]||0)+d;if(!cart[i])delete cart[i];calc()}
@@ -109,7 +115,7 @@ $('mode').onchange=()=>{
 $('clear').onclick=reset;$('labor').oninput=$('discount').oninput=calc;$('q').oninput=$('sort').onchange=render
 $('category').innerHTML=cats.slice(1,14).map((c,i)=>'<option value="'+(i+1)+'">'+(i===6?'Disque dur':c)+'</option>').join('')
 $('category').parentElement.insertAdjacentHTML('afterend','<label id=diskLabel>Type de disque<select id=diskType><option value=7>SSD SATA</option><option value=15>SSD NVMe</option><option value=14>HDD</option></select></label><label id=formatLabel>Format<select id=diskFormat><option value=0>Non précisé</option><option value=1>M.2</option></select></label>')
-$('category').onchange=$('diskType').onchange=()=>{$('formatLabel').style.display=+$('category').value===7&&+$('diskType').value!==14?'block':'none';$('diskLabel').style.display=+$('category').value===7?'block':'none'}
+$('category').onchange=$('diskType').onchange=()=>{drawSpecs();$('formatLabel').style.display=+$('category').value===7&&+$('diskType').value!==14?'block':'none';$('diskLabel').style.display=+$('category').value===7?'block':'none'}
 let fields=['part','code','category','models','cost']
 
 function edit(i){
@@ -123,6 +129,7 @@ function edit(i){
 
  $('diskType').value=editing&&disk(p[2])?p[2]:filter===7&&disk(subtype)?subtype:7
  $('diskFormat').value=editing?(p[9]?1:0):filter===7&&m2Only?1:0
+ visibleFields=[];draft={...infoOf(p)};confirmedModels=new Set(p[10]?.checked||[]);drawChecks()
  $('category').onchange()
  $('initial').value=p[6]??0;$('initial').disabled=!!editing
  $('threshold').value=p[7]??0
@@ -143,10 +150,10 @@ async function save(next){
  if(!ready)return alert('Stockage indisponible.')
  if(data===demo&&Object.keys(cart).length&&!confirm('Quitter la démo et vider le devis fictif ?'))return
  busy=true
- try{await storage(next)}catch{return alert('Enregistrement impossible. Exportez une sauvegarde.')}finally{busy=false}
+ try{await storage(next)}catch(err){return alert(err?.message==='stale'?'Stock modifié dans un autre onglet. Rechargez avant de réessayer.':'Enregistrement impossible. Exportez une sauvegarde.')}finally{busy=false}
  $('movement').close()
  if(data===demo)reset()
- mine=next;$('mode').value='all';filter=0;$('q').value='';$('modal').close();rebuild()
+ mine=next;$('availability').value='';$('mode').value='all';filter=0;$('q').value='';$('modal').close();rebuild();return true
 }
 $('editor').onsubmit=e=>{
  e.preventDefault()
@@ -154,11 +161,14 @@ $('editor').onsubmit=e=>{
  p[6]=editing?.[6]??+$('initial').value;p[7]=+$('threshold').value
  p[8]=editing?.[8]??(p[6]?[[Date.now(),p[6],'Stock initial']]:[])
  if([7,15].includes(p[2])&&+$('diskFormat').value===1)p[9]=true
- if(!valid(p)||p[3].split(',').some(m=>!m.trim()))return alert('Vérifiez les champs et les modèles.')
+ p[3]=modelList().join(', ');p[10]=detailsForEditor()
+ if(!valid(p))return alert('Vérifiez les champs et les modèles.')
+ const barcode=infoOf(p)['Code-barres']
+ if(barcode&&mine.some(r=>r!==editing&&infoOf(r)['Code-barres']===barcode))return alert('Ce code-barres est déjà utilisé.')
  if(mine.some(r=>r!==editing&&key(r)===key(p))||(source(p)&&(!editing||key(editing)!==key(p))))return alert('Cette référence existe déjà. Modifiez sa fiche.')
  let next=mine.slice(),i=next.indexOf(editing);next[i<0?next.length:i]=p;save(next)
 }
-$('remove').onclick=()=>{if(confirm('Supprimer cette fiche locale et la retirer du devis ?'))save(mine.filter(p=>p!==editing))}
+$('remove').onclick=()=>{if(confirm('Supprimer cette fiche, sa quantité et son historique, et la retirer du devis ?'))save(mine.filter(p=>p!==editing))}
 $('backup').onclick=()=>{
  if(!ready||!mine.length)return alert('Aucune pièce locale à exporter.')
  let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(mine,null,2)],{type:'application/json'}));a.download='Louest-Parts-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
@@ -209,6 +219,8 @@ function stockSummary(){
  const empty=mine.filter(p=>!p[6]).length
  const low=mine.filter(p=>p[6]>0&&p[6]<=p[7]).length
  $('overview').innerHTML='<strong>Gestion du stock</strong><div><span>Références <b>'+mine.length+'</b></span><span>Unités <b>'+units+'</b></span><span>Stock faible <b>'+low+'</b></span><span>Ruptures <b>'+empty+'</b></span></div>'
+ const missing=mine.filter(p=>p[6]&&p[5]==null).length
+ $('overview').innerHTML+='<details><summary>Valeur du stock au prix d’achat</summary>'+money(mine.reduce((sum,p)=>sum+(p[6]||0)*(p[5]||0),0))+(missing?' · Hors '+missing+' référence(s) sans prix d’achat':'')+'</details>'
  $('status').textContent=ready?'Stock local · Un devis ne modifie pas les quantités.':'Stockage indisponible.'
 }
 function stockLine(p,i){
@@ -234,5 +246,100 @@ $('moveForm').onsubmit=e=>{
  p[8]=[...(p[8]||[]),[Date.now(),delta,$('reason').value.trim()]]
  if(!valid(p))return alert('Quantité incorrecte.')
  save(mine.map(old=>old===moving?p:old))
+}
+
+const specs={
+ 1:['Taille (pouces)','Résolution','Connecteur|eDP|LVDS','Broches|20|30|40|50','Position','Fréquence (Hz)','Tactile|Oui|Non'],
+ 2:['Disposition|AZERTY|QWERTY|QWERTZ','Langue','Rétroéclairage|Oui|Non','Couleur'],
+ 3:['Tension (V)','Énergie (Wh)','Capacité (mAh)','Cellules','Connecteur'],
+ 4:['Tension (V)','Intensité (A)','Puissance (W)','Fiche'],
+ 5:['Génération|DDR2|DDR3|DDR3L|DDR4|DDR5','Capacité (Go)','Format|SO-DIMM|DIMM|CAMM2','Débit (MT/s)','ECC|Oui|Non','Tension (V)'],
+ 6:['Caractéristiques'],8:['Chipset','Socket','Révision'],9:['Tension (V)','Connecteur','Position'],10:['Côté|Gauche|Droit|Paire'],11:['Fonction','Broches'],12:['Type','Broches'],13:['Partie|A|B|C|D','Couleur'],
+ 7:['Capacité (Go)','Dimensions','Interface SATA'],14:['Capacité (Go)','Format|2,5 pouces|3,5 pouces','Vitesse (tr/min)','Interface'],15:['Capacité (Go)','Dimensions','Version PCIe']
+}
+const schema=id=>['Marque','Référence fabricant','Code-barres','Emplacement','État|Neuf|Occasion|Reconditionné',...(specs[id]||[])]
+const titleOf=f=>f.split('|')[0]
+const infoOf=p=>p[10]?.details||{}
+function validDetails(p){
+ const x=p[10]
+ if(x==null)return true
+ return x.details&&typeof x.details==='object'&&!Array.isArray(x.details)&&Object.entries(x.details).every(([k,v])=>schema(p[2]).some(f=>titleOf(f)===k)&&typeof v==='string'&&v.length<=100)&&Array.isArray(x.checked)&&x.checked.every(m=>typeof m==='string'&&p[3].split(',').map(t=>t.trim()).includes(m))
+}
+const selectedType=()=>+$('category').value===7?+$('diskType').value:+$('category').value
+let draft={},visibleFields=[],confirmedModels=new Set()
+function drawSpecs(){
+ visibleFields.forEach((f,i)=>draft[titleOf(f)]=$('spec'+i).value)
+ visibleFields=schema(selectedType())
+ $('specs').innerHTML=visibleFields.map((f,i)=>{
+ const [name,...choices]=f.split('|')
+ return '<label>'+name+(choices.length?'<select id=spec'+i+'><option value="">—</option>'+choices.map(v=>'<option>'+v+'</option>').join('')+'</select>':'<input id=spec'+i+' maxlength=100>')+'</label>'
+ }).join('')
+ visibleFields.forEach((f,i)=>$('spec'+i).value=draft[titleOf(f)]||'')
+}
+function modelList(){return [...new Set($('models').value.split(',').map(t=>t.trim()).filter(Boolean))]}
+function drawChecks(){
+ const models=modelList()
+ $('checks').innerHTML=models.length?'<small>Cochez uniquement les modèles vérifiés par test ou fiche constructeur.</small>'+models.map((m,i)=>'<label><input type=checkbox id=verified'+i+' '+(confirmedModels.has(m)?'checked':'')+'> '+esc(m)+'</label>').join(''):''
+ models.forEach((m,i)=>$('verified'+i).onchange=e=>e.target.checked?confirmedModels.add(m):confirmedModels.delete(m))
+}
+function detailsForEditor(){
+ let details={}
+ visibleFields.forEach((f,i)=>{const v=$('spec'+i).value.trim();if(v)details[titleOf(f)]=v})
+ return {details,checked:modelList().filter(m=>confirmedModels.has(m))}
+}
+function modelBadge(p,m){
+ const ok=p[10]?.checked?.includes(m)
+ return '<span style="color:'+(ok?'#086556':'#925300')+'">'+esc(m)+(ok?' · Vérifié manuellement':' · À vérifier')+'</span>'
+}
+function specsText(p){
+ return Object.entries(infoOf(p)).map(([k,v])=>k+' : '+v).join(' · ')
+}
+$('models').required=false
+$('models').placeholder='Facultatif · ex. Dell Latitude 5420'
+$('models').parentElement.insertAdjacentHTML('beforebegin','<div id=specs></div>')
+$('models').parentElement.insertAdjacentHTML('afterend','<div id=checks></div>')
+$('models').oninput=drawChecks
+$('q').placeholder='Référence, modèle, code-barres, DDR4…'
+$('overview').insertAdjacentHTML('afterend',`<div class="stocknav"><select id=availability aria-label="Disponibilité"><option value="">Tout le stock</option><option value=in>Disponible</option><option value=low>Stock faible</option><option value=out>Rupture</option></select><button id=history>Journal du stock</button></div><dialog id=logbook><div class=line><h2>Mouvements</h2><button class=end onclick="$('logbook').close()">Fermer</button></div><input id=logQuery placeholder="Référence, motif ou date"><div id=logRows></div></dialog>
+<style>
+#specs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;padding:12px;background:#f1f6fa;border-radius:10px;margin:14px 0}
+#specs label{min-width:0;margin:5px 0;font-size:13px}
+#specs input,#specs select{min-width:0;background:white}
+#checks input{width:auto}
+#checks{max-height:145px;overflow:auto}
+#logRows section{padding:12px 0;border-bottom:1px solid #dae3ec;overflow-wrap:anywhere}
+.stocknav{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+#overview summary{cursor:pointer;font-size:13px}
+#logbook{max-height:85dvh}
+@media print{.stocknav{display:none!important}}
+</style>`)
+$('availability').onchange=render
+function listMoves(){
+ const q=norm($('logQuery').value)
+ const rows=mine.flatMap(p=>(p[8]||[]).map(([t,d,n])=>[t,d,n,p[1],p[0]])).sort((a,b)=>b[0]-a[0])
+ $('logRows').innerHTML=rows.map(([t,d,n,r,name])=>{
+ const date=new Date(t).toLocaleString('fr-FR')
+ return norm([r,name,n,date].join(' ')).includes(q)?'<section><strong>'+esc(r)+' · '+(d>0?'+':'')+d+'</strong> '+esc(name)+'<br><small>'+date+' · '+esc(n)+'</small></section>':''
+ }).join('')||'Aucun mouvement.'
+}
+$('history').onclick=()=>{$('logQuery').value='';listMoves();$('logbook').showModal()}
+$('logQuery').oninput=listMoves
+
+$('archive').insertAdjacentHTML('afterend','<button id=checkout class="wide dark">Sortir les pièces du devis</button><style>@media print{#checkout{display:none!important}}</style>')
+$('checkout').onclick=async()=>{
+ calc()
+ if($('printbtn').disabled)return alert('Vérifiez le devis.')
+ const entries=Object.entries(cart)
+ const short=entries.filter(([i,n])=>n>(data[i][6]||0))
+ if(short.length)return alert('Stock insuffisant : '+short.map(([i])=>data[i][1]).join(', '))
+ const lines=entries.map(([i,n])=>data[i][1]+' × '+n).join('\n')
+ if(!confirm('Confirmer la sortie du stock ? Le panier sera vidé. Enregistrez votre devis avant de continuer.\n'+lines))return
+ const now=Date.now()
+ const next=mine.map((p,i)=>{
+ const n=cart[i];if(!n)return p
+ const copy=p.slice();copy[6]-=n;copy[8]=[...(p[8]||[]),[now,-n,'Sortie devis '+now]]
+ return copy
+ })
+ if(await save(next)){reset();$('client').value='';$('feedback').textContent='Sortie enregistrée dans le journal.'}
 }
 start()
