@@ -56,6 +56,7 @@ let mine=[],official=[],data=[],cart={},filter=0,db,editing,ready=false,sales=[]
 const key=p=>norm(p[1]), source=p=>official.find(x=>norm(x.ref)===key(p))
 const valid=p=>Array.isArray(p)&&p.length>=5&&p.length<=11&&validDetails(p)&&(p[9]==null||p[9]===true&&[7,15].includes(p[2]))&&validStock(p)&&typeof p[3]==="string"&&p[3].length<=2000&&[0,1].every(i=>typeof p[i]==='string'&&norm(p[i])&&p[i].length<=2000)&&Number.isInteger(p[2])&&cats[p[2]]&&p[2]>0&&[p[4],p[5]??0].every(v=>Number.isInteger(v)&&v>=0&&v<=999999999)
 function storage(write,sale){
+ if(lpSession)return write?lpWrite(write,sale):Promise.resolve(mine)
  return new Promise((resolve,reject)=>{
  const t=db.transaction('local',write?'readwrite':'readonly'),s=t.objectStore('local')
  const r=s.get('parts')
@@ -67,7 +68,7 @@ function storage(write,sale){
  t.oncomplete=()=>resolve(r.result);t.onabort=()=>reject(t.error)
  })
 }
-function readSales(){
+function readSales(){if(lpSession)return Promise.resolve(sales);
  return new Promise((ok,fail)=>{const t=db.transaction('local','readonly'),r=t.objectStore('local').get('sales');t.oncomplete=()=>ok(r.result||[]);t.onabort=()=>fail(t.error)})
 }
 async function start(){
@@ -279,7 +280,7 @@ async function save(next,sale){
  if(!ready)return alert('Stockage indisponible.')
  if(data===demo&&Object.keys(cart).length&&!confirm('Quitter la démo et vider le devis fictif ?'))return
  busy=true
- try{await storage(next,sale)}catch(err){return alert(err?.message==='stale'?'Stock modifié dans un autre onglet. Rechargez avant de réessayer.':'Enregistrement impossible. Exportez une sauvegarde.')}finally{busy=false}
+ try{await storage(next,sale)}catch(err){return alert(err?.message==='stale'?'Stock modifié. Actualisez le cloud ou rechargez le stock local avant de réessayer.':lpSession?'Enregistrement incertain. Actualisez le cloud avant de réessayer.':'Enregistrement impossible. Exportez une sauvegarde.')}finally{busy=false}
  $('movement').close()
  if(data===demo)reset()
  mine=next;if(sale)sales=[sale,...sales];$('availability').value='';$('mode').value='all';filter=0;$('q').value='';$('modal').close();rebuild();return true
@@ -793,4 +794,86 @@ dialog input,dialog select,dialog textarea{font-size:16px;min-width:0}
 @media screen and (max-width:360px){header nav strong{font-size:20px}.workspaceNav button{font-size:12px}.dashboardHeading h1{font-size:23px}#dashboardGrid #overview,#dashboardGrid #salesPanel{padding:12px}#results .row{grid-template-columns:42px minmax(0,1fr);padding:9px;gap:7px}#results .row .pic{width:42px;height:42px}#quote{padding:12px}.salesKPIs b{font-size:16px}}
 @media print{#mobileBasketShortcut{display:none!important}}
 </style>`);
-start()
+
+// One private inventory per Supabase Auth identity. Tokens stay in memory.
+const lpUrl='https://jfyisxycvmzofbqxjjrg.supabase.co', lpKey='sb_publishable_3hAsu_mU4YsVVb72nq6Bzg_IVRUX7Yr'
+let lpSession=null,lpVersion=0
+async function lpRequest(path,body,session,method='POST'){
+ const headers={apikey:lpKey,'Content-Type':'application/json'}
+ if(session){headers.Authorization='Bearer '+session.access_token;headers.Prefer='return=representation'}
+ const response=await fetch(lpUrl+path,{method,headers,body:body?JSON.stringify(body):undefined,cache:'no-store',signal:AbortSignal.timeout(20000)})
+ if(response.status===409)throw Error('stale')
+ if(!response.ok)throw Error(response.status===401?'Session expirée. Reconnectez-vous.':'Demande refusée. Vérifiez votre e-mail et votre mot de passe.')
+ return response.status===204?null:response.json()
+}
+const lpTable='/rest/v1/lp_inventory'
+async function lpWrite(parts,sale){
+ if(Date.now()>lpSession.expires_at*1000-60000){
+  lpSession=await lpRequest('/auth/v1/token?grant_type=refresh_token',{refresh_token:lpSession.refresh_token})
+ }
+ const payload={parts,sales:sale?[sale,...sales]:sales}
+ const rows=await lpRequest(lpTable+(lpVersion?'?revision=eq.'+lpVersion+'&select=revision':'?select=revision'),payload,lpSession,lpVersion?'PATCH':'POST')
+ if(rows.length!==1)throw Error('stale')
+ lpVersion=rows[0].revision
+}
+document.querySelector('header').insertAdjacentHTML('afterend',`
+<style>
+#lpBar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 4%;background:#e6edf5;font-size:13px;overflow-wrap:anywhere}
+#lpBar button{padding:8px 12px}
+#lpLogin{width:min(94vw,410px);border:0;border-radius:16px;padding:24px;color:#182537}
+#lpLogin::backdrop{background:#101f3299}
+#lpLogin form{display:grid;gap:12px}
+#lpLogin p{margin:0;line-height:1.45;font-size:14px}
+@media print{#lpBar{display:none}}
+</style>
+<div id="lpBar"><span id="lpLabel" style="flex:1">Stock local · Cet appareil</span><button id="lpConnect" disabled>Connexion cloud</button><button id="lpExit" hidden>Déconnexion</button></div>
+<dialog id="lpLogin"><form id="lpForm"><strong>Louest Parts · Cloud</strong>
+<p>Stock et ventes privés par compte. Les devis restent sur cet appareil. Connexion Internet requise.</p>
+<input type="email" id="lpEmail" aria-label="E-mail" placeholder="E-mail" autocomplete="username" required>
+<input type="password" id="lpPass" aria-label="Mot de passe" autocomplete="current-password" placeholder="Mot de passe" minlength="8" required>
+<button class="primary">Se connecter</button><button value="register">Créer un compte</button>
+<p id="lpMsg" role="status"></p><button type="button" id="lpCancel">Annuler</button></form></dialog>`)
+$('lpConnect').onclick=async()=>{
+ if(busy||Object.keys(cart).length)return alert('Terminez le devis en cours avant de changer de stock.')
+ if(!lpSession){$('lpLogin').showModal();return}
+ busy=true
+ document.querySelector('main').inert=true
+ try{await lpOpen(lpSession,false)}catch{alert('Actualisation impossible. Vérifiez Internet ou reconnectez-vous.')}finally{busy=false;document.querySelector('main').inert=false}
+}
+$('lpExit').onclick=async()=>{
+ if(busy||!confirm('Revenir au stock local ? Le panier en cours sera vidé.'))return
+ busy=true
+ try{await lpRequest('/auth/v1/logout?scope=local',null,lpSession)}catch{}finally{location.reload()}
+}
+$('lpCancel').onclick=()=>{if(!busy)$('lpLogin').close()}
+$('lpLogin').oncancel=e=>{if(busy)e.preventDefault()}
+$('lpLogin').onclose=()=>{$('lpPass').value=''}
+async function lpOpen(session,first){
+ const rows=await lpRequest(lpTable+'?select=parts,sales,revision',null,session,'GET')
+ let row=rows[0]
+ if(!row&&first&&(mine.length||sales.length)&&confirm('Compte vide. Copier '+mine.length+' références et '+sales.length+' ventes locales vers '+session.user.email+' ? Annuler ouvre un stock cloud vide.')){
+  row=(await lpRequest(lpTable,{parts:mine,sales},session))[0]
+ }
+ if(row&&(!Array.isArray(row.parts)||!row.parts.every(valid)||!Array.isArray(row.sales)))throw Error('Format de stock incompatible.')
+ lpSession=session;lpVersion=row?.revision||0
+ mine=row?.parts||[];sales=row?.sales||[];ready=true
+ reset();$('client').value='';rebuild();renderSalesSummary();renderSalesHistory()
+ $('lpLabel').textContent='Cloud · '+session.user.email+' · Devis locaux'
+ $('lpConnect').textContent='Actualiser';$('lpExit').hidden=false
+ $('lpLogin').close()
+}
+$('lpForm').onsubmit=async e=>{
+ e.preventDefault()
+ if(busy)return
+ busy=true
+ const signup=e.submitter?.value==='register'
+ $('lpMsg').textContent='Connexion…'
+ try{
+ const result=await lpRequest(signup?'/auth/v1/signup?redirect_to='+encodeURIComponent(location.origin+location.pathname):'/auth/v1/token?grant_type=password',{email:$('lpEmail').value.trim(),password:$('lpPass').value})
+ if(!result.access_token){$('lpMsg').textContent='Vérifiez votre boîte e-mail pour confirmer votre compte puis revenez vous connecter.';return}
+ await lpOpen(result,true)
+ $('lpMsg').textContent=''
+ }catch(err){$('lpMsg').textContent=err.message==='stale'?'Stock déjà créé. Reconnectez-vous.':err.message}
+ finally{busy=false;$('lpPass').value=''}
+}
+start().finally(()=>$('lpConnect').disabled=false)
