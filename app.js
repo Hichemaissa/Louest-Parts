@@ -260,7 +260,7 @@ function edit(i){
  }
  visibleFields=[];draft={...infoOf(p)};if(!editing&&filter===7&&facets.capacity)draft['Capacité (Go)']=facets.capacity;confirmedModels=new Set(p[10]?.checked||[]);drawChecks()
  $('category').onchange()
- $('initial').value=editing?(p[6]??0):'';$('initial').disabled=!!editing;$('entryFromEditor').hidden=!editing;$('initialHint').textContent=editing?'Quantité actuelle. Pour un achat ou un réapprovisionnement, utilisez Entrée de stock.':'Saisissez le nombre de pièces physiquement disponibles (0 si aucune).';
+ $('initial').value=editing?(p[6]??0):1;$('initial').disabled=!!editing;$('entryFromEditor').hidden=!editing;$('initialHint').textContent=editing?'Quantité actuelle. Pour un achat ou un réapprovisionnement, utilisez Entrée de stock.':'Une nouvelle pièce ajoute automatiquement 1 unité au stock. Modifiez le nombre si nécessaire (0 si aucune).';
  $('threshold').value=p[7]??0
  checkRef();margin();$('modal').showModal();$('modal').scrollTop=0
 }
