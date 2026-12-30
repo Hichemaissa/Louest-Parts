@@ -353,6 +353,7 @@ function stockSummary(){
  const missing=mine.filter(p=>p[6]&&p[5]==null).length
  $('overview').innerHTML+='<details><summary>Valeur du stock au prix d’achat</summary>'+money(mine.reduce((sum,p)=>sum+(p[6]||0)*(p[5]||0),0))+(missing?' · Hors '+missing+' référence(s) sans prix d’achat':'')+'</details>'
  renderSalesSummary()
+ if($('initialiseStock')){$('initialiseStock').hidden=!uninitialisedParts(mine).length;$('initialiseStock').textContent='Initialiser le stock ('+uninitialisedParts(mine).length+')'}
  $('status').textContent=ready?'Stock local · Seule une vente validée ou un mouvement modifie les quantités.':'Stockage indisponible.'
 }
 function stockLine(p,i){
@@ -550,6 +551,33 @@ $('checkout').onclick=async()=>{
  }
  if(!confirm('Confirmer la vente de '+money(result.sale.total)+' ? Les pièces seront déduites du stock.')){$('checkout').disabled=false;return;}
  try{if(await save(result.next,result.sale)){reset();$('client').value='';$('feedback').textContent='Vente '+id+' enregistrée. Stock et ventes du jour actualisés.'}}finally{$('checkout').disabled=false;}
+};
+// Existing catalogue cards which never had a stock movement can be initialized explicitly.
+function uninitialisedParts(parts){return parts.filter(p=>(p[6]??0)===0&&(p[8]==null||Array.isArray(p[8])&&!p[8].length))}
+$('history').insertAdjacentHTML('afterend','<button class="primary" id="initialiseStock">Initialiser le stock</button>');
+document.body.insertAdjacentHTML('beforeend',`<dialog id="initialiseDialog"><form id="initialiseForm"><div class="line"><h2>Initialiser les pièces existantes</h2><button type="button" class="end" onclick="$('initialiseDialog').close()">Fermer</button></div><p>Uniquement les fiches à zéro sans aucun mouvement. Cochez les pièces réellement présentes et indiquez leur quantité.</p><div id="initialiseRows"></div><button type="submit" class="wide primary">Enregistrer les quantités sélectionnées</button></form></dialog><style>#initialiseDialog{max-height:90dvh;overflow:auto}#initialiseRows .initialiseRow{display:grid;grid-template-columns:auto 1fr 90px;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #e8edf3}#initialiseRows input[type=checkbox]{width:auto}#initialiseRows input[type=number]{width:90px}</style>`);
+let initialRefs=[];
+$('initialiseStock').onclick=()=>{
+ const rows=uninitialisedParts(mine);if(!rows.length)return alert('Aucune fiche à initialiser.');
+ initialRefs=rows.map(key);
+ $('initialiseRows').innerHTML=rows.map((p,i)=>'<div class="initialiseRow"><input type="checkbox" id="initCheck'+i+'" checked aria-label="Sélectionner '+esc(p[1]).replaceAll('"','&quot;')+'"><div><b>'+esc(p[1])+'</b><br><small>'+esc(p[0])+'</small></div><input type="number" min="1" max="999999999" step="1" value="1" id="initQty'+i+'" aria-label="Quantité"></div>').join('');
+ $('initialiseDialog').showModal();
+};
+$('initialiseForm').onsubmit=async e=>{
+ e.preventDefault();if(busy||movingBusy)return;
+ const selected=initialRefs.map((ref,i)=>({ref,qty:Number($('initQty'+i).value),selected:$('initCheck'+i).checked})).filter(x=>x.selected);
+ if(!selected.length)return alert('Sélectionnez au moins une pièce.');
+ if(!confirm('Confirmez que les '+selected.length+' référence(s) sélectionnée(s) sont réellement disponibles ? Les quantités seront enregistrées.'))return;
+ movingBusy=true;
+ try{
+  const latest=await storage();if(!Array.isArray(latest))throw Error('Stock indisponible.');
+  if(JSON.stringify(latest)!==JSON.stringify(mine)){mine=latest;rebuild();}
+  const ok=new Set(uninitialisedParts(mine).map(key));
+  if(selected.some(x=>!ok.has(x.ref)))throw Error('Le stock a changé. Fermez puis rouvrez cette fenêtre.');
+  let next=mine;
+  for(const x of selected)next=applyMovement(next,x.ref,x.qty,'Stock initial confirmé',Date.now()).next;
+  if(await save(next)){$('initialiseDialog').close();alert('Stock initial enregistré : '+selected.length+' référence(s).')}
+ }catch(e){alert(e.message||'Initialisation impossible.')}finally{movingBusy=false;}
 };
 window.addEventListener('focus',()=>{if(ready)readSales().then(x=>{sales=x;renderSalesSummary()}).catch(()=>{})});
 start()
