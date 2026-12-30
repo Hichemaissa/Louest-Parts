@@ -1,6 +1,53 @@
 const $=id=>document.getElementById(id),cats=['Toutes','Dalle','Claviers','Batterie','Chargeurs','RAM','Autres','SSD','Cartes mères','Ventilateurs','Charnières','Nappes','Connecteurs','Coques','Disque dur (HDD)','SSD NVMe']
 const disk=id=>[7,14,15].includes(id), diskName=id=>id===7?'SSD SATA':id===15?'SSD NVMe':'HDD'
-let subtype=0,m2Only=false
+let facets={},formDisk={}
+const diskIcons={0:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',1:'M2 4h20v13H2z M12 17v4 M7 21h10',2:'M2 5h20v14H2z M6 10h1m3 0h1m3 0h1m3 0h1M7 15h10',3:'M2 6h18v12H2z M22 10v4 M6 9v6m4-6v6',4:'M7 3v5m10-5v5M5 8h14v3a7 7 0 01-14 0zM12 18v4',5:'M2 5h20v12H2z M6 9v4m4-4v4m4-4v4m4-4v4 M5 17v3m5-3v3m5-3v3m4-3v3',7:'M4 3h16v18H4z M8 10a4 4 0 108 0 4 4 0 10-8 0 M8 18h8',13:'M4 4h16v13H4z M2 20h20'}
+function icon(i){return '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+(diskIcons[i]||diskIcons[0])+'"/></svg>'}
+function diskInfo(p){
+ const d=infoOf(p)
+ return {type:p[2]===14?'HDD':'SSD',bus:p[2]===14?(d.Interface||''):p[2]===15?'PCIe':'SATA',protocol:p[2]===15?'NVMe':'',size:p[9]?'M.2':d.Format||'',capacity:d['Capacité (Go)']||''}
+}
+function capKey(v){
+ const m=String(v).trim().replace(',','.').match(/^(\d+(?:\.\d+)?)\s*(to|tb|go|gb)?$/i)
+ return m?String(Number(m[1])*(/^t/i.test(m[2]||'')?1000:1)):v
+}
+function capLabel(v){return +v>=1000&&+v%1000===0?v/1000+' To':/^\d+$/.test(v)?v+' Go':v}
+function matchDisk(p){
+ if(!disk(p[2]))return false
+ const x=diskInfo(p)
+ return Object.entries(facets).every(([k,v])=>!v||(k==='capacity'?capKey(x[k]):x[k])===v)
+}
+function diskControls(editingDisk){
+ const x=editingDisk?formDisk:facets
+ const options=(key,label,values,empty='Tous')=>{
+ const id=(editingDisk?'edit_':'filter_')+key
+ const list=[...new Set([...values,x[key]].filter(Boolean))]
+ return '<label>'+label+'<select id="'+id+'" onchange="updateDisk('+editingDisk+',\''+key+'\',this.value)">'+(empty?'<option value="">'+empty+'</option>':'')+list.map(v=>'<option value="'+esc(v).replaceAll('"','&quot;')+'" '+(x[key]===v?'selected':'')+'>'+esc(key==='capacity'?capLabel(v):v)+'</option>').join('')+'</select></label>'
+ }
+ const hdd=x.type==='HDD',any=!x.type
+ let html=options('type','Type',['SSD','HDD'],editingDisk?'':'Tous')
+ html+=options('bus','Interface',hdd?['SATA','SAS','IDE']:any?['SATA','PCIe','SAS','IDE']:['SATA','PCIe'],editingDisk?hdd?'Non précisée':'':'Toutes')
+ if(x.bus==='PCIe'||(!editingDisk&&!hdd&&!x.bus))html+=options('protocol','Protocole',['NVMe'],editingDisk?'':'Tous')
+ html+=options('size','Format',hdd?['2,5 pouces','3,5 pouces']:['M.2','2,5 pouces',...(any?['3,5 pouces']:[]),...(x.bus==='SATA'||!x.bus?['mSATA']:[])],editingDisk?'Non précisé':'Tous')
+ if(!editingDisk)html+=options('capacity','Capacité',['128','256','512','1000','2000',...mine.filter(d=>disk(d[2])).map(d=>capKey(diskInfo(d).capacity))].sort((a,b)=>a-b))+'<button onclick="facets={};render()">Réinitialiser</button>'
+ return html
+}
+function updateDisk(editor,k,v){
+ const x=editor?formDisk:facets
+ x[k]=v
+ if(k==='type'){x.bus=editor&&v==='SSD'?'SATA':'';x.protocol='';x.size=''}
+ if(k==='bus'){
+ x.protocol=v==='PCIe'?'NVMe':''
+ if(v==='PCIe'){x.type='SSD';if(x.size==='mSATA'||x.size==='3,5 pouces')x.size=''}
+ if(['IDE','SAS'].includes(v)){x.type='HDD';if(['M.2','mSATA'].includes(x.size))x.size=''}
+ }
+ if(k==='protocol'&&v){x.type='SSD';x.bus='PCIe';if(['3,5 pouces','mSATA'].includes(x.size))x.size=''}
+ if(k==='size'&&['M.2','mSATA'].includes(v)){x.type='SSD';if(v==='mSATA'){x.bus='SATA';x.protocol=''}}
+ if(k==='size'&&v==='3,5 pouces')x.type='HDD'
+ if(editor){$('driveEditor').innerHTML=diskControls(true);drawSpecs()}else render()
+}
+function diskId(){return formDisk.type==='HDD'?14:formDisk.bus==='PCIe'?15:7}
+
 const demo=[]
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),money=n=>n.toLocaleString('fr-FR')+' DA',norm=s=>s.normalize('NFD').toLowerCase().replace(/[\u0300-\u036f\s_-]/g,'')
 const art=['','<rect x="5" y="6" width="70" height="46" rx="3"/><path fill="#7ec0ee" d="M9 10H71V47H9Z"/><path fill="#366394" d="M9 46 40 19 53 33 71 21V47H9"/>','<rect x="1" y="12" width="78" height="35" rx="4"/>'+Array.from({length:30},(_,i)=>'<rect fill="#a5b9cf" x="'+(5+i%10*7.2)+'" y="'+(16+Math.floor(i/10)*8)+'" width="5" height="5"/>').join('')+'<rect x="23" y="40" width="34" height="3" fill="white"/>','<path d="M5 15H26V9H50V15H75V48H5Z"/><path fill="#ff934d" d="M43 17 31 33H39L36 44 50 27H41Z"/>','<path fill="none" stroke="#24374a" stroke-width="4" d="M41 25C84 -12 77 56 57 50L46 49"/><rect x="5" y="10" width="39" height="34" rx="6"/><path stroke="#abc" stroke-width="3" d="M13 19H35M13 25H26"/>','<rect x="2" y="14" width="76" height="32" fill="#298473"/><path stroke="#ffbe44" stroke-width="5" d="M5 45H75"/><path stroke="#162d36" stroke-width="12" d="M14 21V38M31 21V38M48 21V38M65 21V38"/>','<path d="M40 4 72 20V42L40 58 8 42V20Z"/><path fill="none" stroke="white" d="M8 20 40 36 72 20M40 36V58"/>']
@@ -37,7 +84,7 @@ function rebuild(){
  render();calc()
 }
 function searchPart(p,term,words){
- const fields=[p[0],p[1],specsText(p),...Object.values(infoOf(p)),disk(p[2])?'Disque dur '+diskName(p[2])+(p[9]?' M.2 M2':''):cats[p[2]],({1:'Écran LCD',5:'Mémoire',3:'Batteries'})[p[2]]||''].map(norm)
+ const fields=[p[0],p[1],specsText(p),...Object.values(infoOf(p)),disk(p[2])?'Stockage Disque dur '+diskInfo(p).bus+' '+capLabel(capKey(diskInfo(p).capacity))+' '+diskName(p[2])+(p[9]?' M.2 M2':''):cats[p[2]],({1:'Écran LCD',5:'Mémoire',3:'Batteries'})[p[2]]||''].map(norm)
  const models=p[3].split(',').map(m=>m.trim())
  const remaining=words.filter(w=>!fields.some(f=>f.includes(w)))
  const score=m=>norm(m)===term?3:norm(m).includes(term)?2:remaining.every(w=>norm(m).includes(w))?1:0
@@ -49,8 +96,8 @@ function render(){
  const demoMode=data===demo
  $('notice').hidden=!demoMode
  stockSummary()
- $('filters').innerHTML=cats.map((c,i)=>[0,1,2,3,4,5,7,13].includes(i)||(!disk(i)&&data.some(p=>p[2]===i))?'<button class="'+(i===filter?'active':'')+'" onclick="filter='+i+';subtype=0;m2Only=false;render()">'+(i===7?'Disque dur':c)+'</button>':'').join('')
- if(filter===7)$('filters').innerHTML+='<div style="flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px">'+[7,15,14].map(id=>'<button class="'+(subtype===id?'active':'')+'" onclick="subtype=subtype==='+id+'?0:'+id+';if(subtype===14)m2Only=false;render()">'+diskName(id)+'</button>').join('')+'<button class="'+(m2Only?'active':'')+'" onclick="m2Only=!m2Only;if(subtype===14)subtype=0;render()">M.2</button></div>'
+ $('filters').innerHTML=cats.map((c,i)=>[0,1,2,3,4,5,7,13].includes(i)||(!disk(i)&&data.some(p=>p[2]===i))?'<button class="'+(i===filter?'active':'')+'" onclick="filter='+i+';facets={};render()">'+icon(i)+(i===7?'Stockage':c)+'</button>':'').join('')
+ if(filter===7)$('filters').innerHTML+='<div class="drives">'+diskControls(false)+'</div>'
  const term=norm($('q').value)
  const words=$('q').value.split(/\s+/).map(norm).filter(Boolean)
  const order=Number($('sort').value)
@@ -58,7 +105,7 @@ function render(){
  data.forEach((p,i)=>{
    const a=$('availability').value,n=p[6]||0
    if(a==="in"&&!n||a==="out"&&n||a==="low"&&(!n||n>(p[7]||0)))return
-   if(filter===7?(!disk(p[2])||(m2Only&&p[9]!==true)||(subtype&&subtype!==p[2])):filter&&p[2]!==filter)return
+   if(filter===7?!matchDisk(p):filter&&p[2]!==filter)return
    const match=searchPart(p,term,words)
    if(match)list.push({p,i,...match})
  })
@@ -113,9 +160,14 @@ $('mode').onchange=()=>{
  filter=0;$('q').value='';rebuild()
 }
 $('clear').onclick=reset;$('labor').oninput=$('discount').oninput=calc;$('q').oninput=$('sort').onchange=render
-$('category').innerHTML=cats.slice(1,14).map((c,i)=>'<option value="'+(i+1)+'">'+(i===6?'Disque dur':c)+'</option>').join('')
-$('category').parentElement.insertAdjacentHTML('afterend','<label id=diskLabel>Type de disque<select id=diskType><option value=7>SSD SATA</option><option value=15>SSD NVMe</option><option value=14>HDD</option></select></label><label id=formatLabel>Format<select id=diskFormat><option value=0>Non précisé</option><option value=1>M.2</option></select></label>')
-$('category').onchange=$('diskType').onchange=()=>{drawSpecs();$('formatLabel').style.display=+$('category').value===7&&+$('diskType').value!==14?'block':'none';$('diskLabel').style.display=+$('category').value===7?'block':'none'}
+$('category').innerHTML=cats.slice(1,14).map((c,i)=>'<option value="'+(i+1)+'">'+(i===6?'Stockage':c)+'</option>').join('')
+$('category').parentElement.insertAdjacentHTML('afterend','<div class="drives" id=driveEditor></div>')
+$('category').onchange=()=>{
+ const show=+$('category').value===7
+ $('driveEditor').style.display=show?'grid':'none'
+ $('driveEditor').innerHTML=show?diskControls(true):''
+ drawSpecs()
+}
 let fields=['part','code','category','models','cost']
 
 function edit(i){
@@ -127,9 +179,12 @@ function edit(i){
  $('buy').value=p[5]??'';$('rate').value='';$('remove').hidden=!mine.includes(editing)
  if(disk(p[2]))$('category').value='7'
 
- $('diskType').value=editing&&disk(p[2])?p[2]:filter===7&&disk(subtype)?subtype:7
- $('diskFormat').value=editing?(p[9]?1:0):filter===7&&m2Only?1:0
- visibleFields=[];draft={...infoOf(p)};confirmedModels=new Set(p[10]?.checked||[]);drawChecks()
+ formDisk=editing&&disk(p[2])?diskInfo(p):{type:'SSD',bus:'SATA',size:''}
+ if(!editing&&filter===7){
+ formDisk.type=facets.type||'SSD';formDisk.bus=facets.bus||(formDisk.type==='SSD'?'SATA':'')
+ formDisk.protocol=formDisk.bus==='PCIe'?'NVMe':'';formDisk.size=facets.size||''
+ }
+ visibleFields=[];draft={...infoOf(p)};if(!editing&&filter===7&&facets.capacity)draft['Capacité (Go)']=facets.capacity;confirmedModels=new Set(p[10]?.checked||[]);drawChecks()
  $('category').onchange()
  $('initial').value=p[6]??0;$('initial').disabled=!!editing
  $('threshold').value=p[7]??0
@@ -157,10 +212,10 @@ async function save(next){
 }
 $('editor').onsubmit=e=>{
  e.preventDefault()
- let p=fields.map(f=>$(f).value.trim());p[2]=+p[2]===7?+$('diskType').value:+p[2];p[4]=+p[4];p[5]=$('buy').value?+$('buy').value:null
+ let p=fields.map(f=>$(f).value.trim());p[2]=+p[2]===7?diskId():+p[2];p[4]=+p[4];p[5]=$('buy').value?+$('buy').value:null
  p[6]=editing?.[6]??+$('initial').value;p[7]=+$('threshold').value
  p[8]=editing?.[8]??(p[6]?[[Date.now(),p[6],'Stock initial']]:[])
- if([7,15].includes(p[2])&&+$('diskFormat').value===1)p[9]=true
+ if([7,15].includes(p[2])&&formDisk.size==='M.2')p[9]=true
  p[3]=modelList().join(', ');p[10]=detailsForEditor()
  if(!valid(p))return alert('Vérifiez les champs et les modèles.')
  const barcode=infoOf(p)['Code-barres']
@@ -255,7 +310,7 @@ const specs={
  4:['Tension (V)','Intensité (A)','Puissance (W)','Fiche'],
  5:['Génération|DDR2|DDR3|DDR3L|DDR4|DDR5','Capacité (Go)','Format|SO-DIMM|DIMM|CAMM2','Débit (MT/s)','ECC|Oui|Non','Tension (V)'],
  6:['Caractéristiques'],8:['Chipset','Socket','Révision'],9:['Tension (V)','Connecteur','Position'],10:['Côté|Gauche|Droit|Paire'],11:['Fonction','Broches'],12:['Type','Broches'],13:['Partie|A|B|C|D','Couleur'],
- 7:['Capacité (Go)','Dimensions','Interface SATA'],14:['Capacité (Go)','Format|2,5 pouces|3,5 pouces','Vitesse (tr/min)','Interface'],15:['Capacité (Go)','Dimensions','Version PCIe']
+ 7:['Capacité (Go)','Format','Dimensions','Interface SATA'],14:['Capacité (Go)','Format|2,5 pouces|3,5 pouces','Vitesse (tr/min)','Interface'],15:['Capacité (Go)','Format','Dimensions','Version PCIe']
 }
 const schema=id=>['Marque','Référence fabricant','Code-barres','Emplacement','État|Neuf|Occasion|Reconditionné',...(specs[id]||[])]
 const titleOf=f=>f.split('|')[0]
@@ -265,11 +320,11 @@ function validDetails(p){
  if(x==null)return true
  return x.details&&typeof x.details==='object'&&!Array.isArray(x.details)&&Object.entries(x.details).every(([k,v])=>schema(p[2]).some(f=>titleOf(f)===k)&&typeof v==='string'&&v.length<=100)&&Array.isArray(x.checked)&&x.checked.every(m=>typeof m==='string'&&p[3].split(',').map(t=>t.trim()).includes(m))
 }
-const selectedType=()=>+$('category').value===7?+$('diskType').value:+$('category').value
+const selectedType=()=>+$('category').value===7?diskId():+$('category').value
 let draft={},visibleFields=[],confirmedModels=new Set()
 function drawSpecs(){
  visibleFields.forEach((f,i)=>draft[titleOf(f)]=$('spec'+i).value)
- visibleFields=schema(selectedType())
+ visibleFields=schema(selectedType()).filter(f=>!disk(selectedType())||!['Format','Interface'].includes(titleOf(f)))
  $('specs').innerHTML=visibleFields.map((f,i)=>{
  const [name,...choices]=f.split('|')
  return '<label>'+name+(choices.length?'<select id=spec'+i+'><option value="">—</option>'+choices.map(v=>'<option>'+v+'</option>').join('')+'</select>':'<input id=spec'+i+' maxlength=100>')+'</label>'
@@ -285,6 +340,7 @@ function drawChecks(){
 function detailsForEditor(){
  let details={}
  visibleFields.forEach((f,i)=>{const v=$('spec'+i).value.trim();if(v)details[titleOf(f)]=v})
+ if(disk(selectedType())){if(formDisk.size&&formDisk.size!=='M.2')details.Format=formDisk.size;if(selectedType()===14&&formDisk.bus)details.Interface=formDisk.bus}
  return {details,checked:modelList().filter(m=>confirmedModels.has(m))}
 }
 function modelBadge(p,m){
@@ -302,6 +358,11 @@ $('models').oninput=drawChecks
 $('q').placeholder='Référence, modèle, code-barres, DDR4…'
 $('overview').insertAdjacentHTML('afterend',`<div class="stocknav"><select id=availability aria-label="Disponibilité"><option value="">Tout le stock</option><option value=in>Disponible</option><option value=low>Stock faible</option><option value=out>Rupture</option></select><button id=history>Journal du stock</button></div><dialog id=logbook><div class=line><h2>Mouvements</h2><button class=end onclick="$('logbook').close()">Fermer</button></div><input id=logQuery placeholder="Référence, motif ou date"><div id=logRows></div></dialog>
 <style>
+.filters button{display:inline-flex;align-items:center;gap:6px}
+.drives{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:10px;align-items:end;background:#eef4fa;padding:14px;border-radius:12px;flex:1 0 100%;margin-top:8px}
+.drives label{margin:0;font-size:13px;font-weight:600;min-width:0}
+.drives select{display:block;width:100%;min-width:0;background:white;padding:10px 6px;margin-top:5px}
+#driveEditor{grid-template-columns:repeat(2,minmax(0,1fr))}
 #specs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px;padding:12px;background:#f1f6fa;border-radius:10px;margin:14px 0}
 #specs label{min-width:0;margin:5px 0;font-size:13px}
 #specs input,#specs select{min-width:0;background:white}
