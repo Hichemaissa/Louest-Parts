@@ -14,7 +14,7 @@
 <details id=records><summary>Historique des devis</summary><input class=wide id=findQuote placeholder="Client, date ou numéro" aria-label="Chercher un devis"><div id=entries></div></details><small id=feedback role=status></small><p><small>Les devis restent sur cet appareil, séparés par compte. Exportez régulièrement une sauvegarde complète. Les prix sont en dinars algériens (DA).</small></p></aside></main>
 <dialog id=modal><form id=editor><div class=line><h2 id=heading></h2><button type=button class=end onclick="modal.close()">✕</button></div>
 <label>Désignation<input required id=part maxlength=90 pattern=".*\S.*"></label><label>Référence interne unique<input required id=code maxlength=55 pattern=".*\S.*"></label><label>Catégorie<select id=category></select></label><label>Modèles associés (séparés par des virgules)<input required id=models placeholder="Marque et modèle exacts" pattern=".*\S.*"></label><div class=line><label>Prix d’achat (DA)<input type=number min=0 max=999999999 id=buy></label><label>Majoration (%)<input type=number min=0 max=10000 step=any id=rate></label></div><label>Prix de vente (DA)<input required type=number min=0 max=999999999 id=cost></label><p id=gain class=muted></p><button class="primary wide">Enregistrer</button><button id=remove type=button class="wide edit">Supprimer cette pièce</button></form></dialog>
-<script src="./phones.js?v=localcloud1"></script><script>
+<script src="./phones.js?v=localcloud2"></script><script>
 if(location.hash==='#tariffOpen' && typeof openView==='function'){
  openView('stock')
  requestAnimationFrame(()=>document.getElementById('tariffOpen')?.scrollIntoView({block:'center'}))

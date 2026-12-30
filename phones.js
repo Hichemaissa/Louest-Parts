@@ -1193,6 +1193,13 @@ $('lpLocalImport').onclick=async()=>{
   alert(lpState?.pending?'Import enregistré localement. La synchronisation reste à confirmer.':plan.missing.length+' référence(s) importée(s). Contrôlez la confirmation Cloud.');
  }
 }
+async function offerLocalCatalogueTransfer(){
+ if(!lpSession||!ready||busy||lpSyncing||lpConnection==='offline'||!lpState?.revision||lpState.pending||lpState.conflict)return;
+ try{
+  const local=await readLocalCatalogueForCloud(),plan=planLocalCatalogue(mine,local);
+  if(plan.missing.length)await $('lpLocalImport').onclick();
+ }catch(e){console.warn('Vérification du stock local différée',e.message)}
+}
 $('lpExit').onclick=async()=>{
  if(busy)return;
  if(lpState?.pending)return alert('Des opérations attendent la synchronisation. Réessayez en ligne. En cas de conflit, utilisez Résoudre le conflit.');
@@ -1245,15 +1252,18 @@ $('lpForm').onsubmit=async e=>{
  e.preventDefault()
  if(busy)return
  busy=true
+ let signedIn=false
  const signup=e.submitter?.value==='register'
  $('lpMsg').textContent='Connexion…'
  try{
  const result=await lpRequest(signup?'/auth/v1/signup?redirect_to='+encodeURIComponent(location.origin+location.pathname):'/auth/v1/token?grant_type=password',{email:$('lpEmail').value.trim(),password:$('lpPass').value})
  if(!result.access_token){$('lpMsg').textContent='Vérifiez votre boîte e-mail pour confirmer votre compte puis revenez vous connecter.';return}
  await lpOpen(result,true)
+ signedIn=true
  $('lpMsg').textContent=''
  }catch(err){$('lpMsg').textContent=err.message==='stale'?'Stock déjà créé. Reconnectez-vous.':err.message}
  finally{busy=false;$('lpPass').value=''}
+ if(signedIn)await offerLocalCatalogueTransfer()
 }
 
 // Stock dashboard: restocking and barcode sales remain available.

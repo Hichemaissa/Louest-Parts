@@ -1,5 +1,5 @@
-const cacheName='louest-parts-ui-v9'
-const files=['./','./phones.js?v=localcloud1','./parts.webmanifest','./lp-192.png','./lp-512.png']
+const cacheName='louest-parts-ui-v10'
+const files=['./','./phones.js?v=localcloud2','./parts.webmanifest','./lp-192.png','./lp-512.png']
 const urls=files.map(s=>new URL(s,self.registration.scope).href)
 self.addEventListener('install',event=>event.waitUntil(caches.open(cacheName).then(cache=>cache.addAll(urls))))
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()))
