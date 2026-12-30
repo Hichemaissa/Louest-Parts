@@ -10,6 +10,20 @@ on:
 permissions:
   contents: read
 jobs:
+  responsive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install responsive test browser
+        run: |
+          npm install --no-save playwright@1.62.1
+          npx playwright install --with-deps chromium
+      - name: Check mobile and desktop layouts
+        run: node tests/responsive.cjs
   android:
     runs-on: ubuntu-24.04
     steps:
@@ -33,12 +47,14 @@ jobs:
           npm init -y
           npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           npx cap init "Louest Parts" com.louest.parts --web-dir www
+          node -e 'const fs=require("fs");let c=JSON.parse(fs.readFileSync("capacitor.config.json","utf8"));c.android={...(c.android||{}),adjustMarginsForEdgeToEdge:"auto",backgroundColor:"#101f32"};fs.writeFileSync("capacitor.config.json",JSON.stringify(c,null,2))'
           npx cap add android
+          node -e 'const c=require("./android/app/src/main/assets/capacitor.config.json");if(c.android?.adjustMarginsForEdgeToEdge!=="auto")process.exit(1);console.log("Android window insets configured")'
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: Louest-Parts-Android
+          name: Louest-Parts-Android-Responsive
           path: mobile/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
