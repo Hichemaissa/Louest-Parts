@@ -8,20 +8,20 @@
 <main><section><h1>Stock de pièces pour téléphones</h1><div class=muted>Saisissez le modèle du téléphone pour trouver une pièce compatible, ou sa référence pour voir les modèles associés.</div>
 <div class=search><svg width=23 height=23 fill=none stroke="#566c82" stroke-width=2><circle cx=10 cy=10 r=7/><path d="M15 15L21 21"/></svg><input type=search id=q list=suggestions placeholder="Modèle, référence ou pièce…" aria-label=Recherche><select id=mode hidden aria-label="Source"><option value=all>Catalogue</option></select></div>
 <datalist id=suggestions></datalist><div class=filters id=filters></div><div class=line><b id=matches></b><select id=sort class=end aria-label=Trier><option value=0>Ordre initial</option><option value=1>Prix croissants</option><option value=-1>Prix décroissants</option></select></div>
-<div id=status role=status>Chargement du catalogue…</div><div hidden id=notice></div><div id=results class=panel></div><div class=tools><button id=backup>Exporter mes pièces</button><button onclick="document.getElementById('file').click()">Importer une sauvegarde</button><input hidden id=file type=file accept=".json"></div></section>
+<div id=status role=status>Chargement du catalogue…</div><div hidden id=notice></div><div id=results class=panel></div><div class=tools><button id=backup>Sauvegarde complète</button><button onclick="document.getElementById('file').click()">Importer une sauvegarde</button><input hidden id=file type=file accept=".json"></div></section>
 <aside class=panel id=quote><h1 id=printhead>Louest Parts Mobile</h1><div class=line><h2>Mon devis</h2><b class=count id=count></b><button class="end edit" id=clear>Vider</button></div><input id=client maxlength=80 placeholder="Nom du client (facultatif)" aria-label="Nom du client" class=wide><div id=basket></div>
 <footer>Sous-total des pièces <b id=sub></b></footer><footer><label for=labor>Main-d’œuvre (DA)</label><input type=number min=0 step=1 value=0 id=labor></footer><footer><label for=discount>Remise (DA)</label><input type=number min=0 step=1 value=0 id=discount></footer><footer class=total>Total <strong id=sum></strong></footer><button class="wide dark" id=printbtn onclick="print()">Imprimer ou enregistrer en PDF</button><button class="wide primary" id=archive>Enregistrer le devis</button>
-<details id=records><summary>Historique des devis</summary><input class=wide id=findQuote placeholder="Client, date ou numéro" aria-label="Chercher un devis"><div id=entries></div></details><small id=feedback role=status></small><p><small>Les devis et les pièces que vous ajoutez restent dans ce navigateur. Les prix sont en dinars algériens (DA).</small></p></aside></main>
+<details id=records><summary>Historique des devis</summary><input class=wide id=findQuote placeholder="Client, date ou numéro" aria-label="Chercher un devis"><div id=entries></div></details><small id=feedback role=status></small><p><small>Les devis restent sur cet appareil, séparés par compte. Exportez régulièrement une sauvegarde complète. Les prix sont en dinars algériens (DA).</small></p></aside></main>
 <dialog id=modal><form id=editor><div class=line><h2 id=heading></h2><button type=button class=end onclick="modal.close()">✕</button></div>
 <label>Désignation<input required id=part maxlength=90 pattern=".*\S.*"></label><label>Référence interne unique<input required id=code maxlength=55 pattern=".*\S.*"></label><label>Catégorie<select id=category></select></label><label>Modèles associés (séparés par des virgules)<input required id=models placeholder="Marque et modèle exacts" pattern=".*\S.*"></label><div class=line><label>Prix d’achat (DA)<input type=number min=0 max=999999999 id=buy></label><label>Majoration (%)<input type=number min=0 max=10000 step=any id=rate></label></div><label>Prix de vente (DA)<input required type=number min=0 max=999999999 id=cost></label><p id=gain class=muted></p><button class="primary wide">Enregistrer</button><button id=remove type=button class="wide edit">Supprimer cette pièce</button></form></dialog>
-<script src="./phones.js?v=6"></script><article hidden id=receipt></article>
+<script src="./phones.js?v=7"></script><article hidden id=receipt></article>
 <style>
 #records,#client,#archive,#findQuote{margin:10px 0}#records summary{cursor:pointer;font-weight:700;color:#086556}#entries div{padding:12px 0;border-bottom:1px solid #dae3ec;overflow-wrap:anywhere}#receipt{background:white;max-width:760px;margin:24px auto;padding:24px;overflow-wrap:anywhere}#receipt footer{position:static;break-inside:avoid}body.review main,body.review header{display:none!important}
 @media print{#records,#feedback,#quote>p{display:none}body.review main{display:none!important}#receipt{margin:0;padding:0}}
 </style>
 <script>
 (()=>{
-const slot='louest-phones.quotes.v1', read=()=>JSON.parse(localStorage.getItem(slot)||'[]')
+const read=()=>quoteRead()
 function list(){
  try{
  const records=read(),box=$('entries')
@@ -34,7 +34,7 @@ function list(){
  row.children[2].onclick=()=>show(q)
  row.children[3].onclick=()=>{
  if(!confirm('Supprimer le devis '+q.id+' ?'))return
- try{localStorage.setItem(slot,JSON.stringify(read().filter(x=>x.id!==q.id)));list()}catch{alert('Suppression impossible.')}
+ try{quoteWrite(read().filter(x=>x.id!==q.id));list()}catch{alert('Suppression impossible.')}
  }
  box.append(row)
  }
@@ -53,11 +53,19 @@ $('archive').onclick=()=>{
  calc()
  if(data===demo)return alert('Les devis de démonstration ne sont pas enregistrés.')
  if($('printbtn').disabled)return alert('Ajoutez une pièce et vérifiez les montants.')
- const q={id:'D-'+Date.now(),date:new Date().toLocaleDateString('fr-FR'),name:$('client').value.trim()||'Comptoir',rows:Object.entries(cart).map(([i,n])=>[data[i][0],data[i][1],n,data[i][4]]),sub:$('sub').textContent,total:$('sum').textContent,labor:$('labor').value,discount:$('discount').value}
- try{localStorage.setItem(slot,JSON.stringify([q,...read()]))}catch{return alert('Stockage indisponible ou plein. Imprimez en PDF.')}
+ const q={id:'D-'+uid(),date:new Date().toLocaleDateString('fr-FR'),name:$('client').value.trim()||'Comptoir',rows:Object.entries(cart).map(([i,n])=>[data[i][0],data[i][1],n,data[i][4]]),sub:$('sub').textContent,total:$('sum').textContent,labor:$('labor').value,discount:$('discount').value}
+ try{quoteWrite([q,...read()])}catch{return alert('Stockage indisponible ou plein. Imprimez en PDF.')}
  $('findQuote').value='';$('records').open=true;list();show(q)
 }
 $('records').ontoggle=$('findQuote').oninput=list
+const migrate=document.createElement('button');migrate.type='button';migrate.textContent='Copier mes anciens devis locaux';$('records').append(migrate);
+migrate.onclick=()=>{if(!lpSession)return alert('Connectez-vous au compte auquel ces anciens devis appartiennent.');try{
+ const old=JSON.parse(localStorage.getItem(quoteLegacy)||'[]');
+ if(!Array.isArray(old)||!old.every(validQuote))throw Error('Anciens devis illisibles.');
+ if(!old.length)return alert('Aucun ancien devis local.');
+ if(!confirm('Confirmez que les '+old.length+' anciens devis locaux appartiennent bien à '+lpSession.user.email+'. Les originaux ne seront pas supprimés.'))return;
+ quoteWrite(mergeRecords(quoteRead(),old));list();
+ }catch(e){alert(e.message||'Copie impossible.')}};
 $('clear').addEventListener('click',()=>$('client').value='')
 })()
 </script><script>

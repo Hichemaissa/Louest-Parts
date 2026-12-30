@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/windows-storage-fix.yml'
       - 'windows/**'
+      - 'phones.js'
+      - 'index.html'
+      - 'tests/**'
 concurrency:
   group: louest-parts-windows-${{ github.ref }}
   cancel-in-progress: true
@@ -19,6 +22,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Test cloud sync and backup logic
+        run: node tests/cloud-sync.cjs
       - name: Prepare isolated Windows storage
         shell: pwsh
         run: |
@@ -28,7 +33,7 @@ jobs:
           node windows/prepare.cjs desktop/phones.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Location desktop
-          '{"name":"louest-parts","version":"1.0.2","main":"main.cjs","description":"Louest Parts","author":"Louest Parts"}' | Set-Content -Encoding utf8 package.json
+          '{"name":"louest-parts","version":"1.0.3","main":"main.cjs","description":"Louest Parts","author":"Louest Parts"}' | Set-Content -Encoding utf8 package.json
           npm install --save-dev electron@35 electron-builder@26
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke test Windows application and persistence
@@ -49,6 +54,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: Louest-Parts-Windows-1.0.2
+          name: Louest-Parts-Windows-1.0.3
           path: desktop/dist/*.exe
           if-no-files-found: error

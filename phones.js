@@ -58,14 +58,14 @@ let mine=[],official=[],data=[],cart={},filter=0,db,editing,ready=false,sales=[]
 const key=p=>norm(p[1]), source=p=>official.find(x=>norm(x.ref)===key(p))
 const valid=p=>Array.isArray(p)&&p.length>=5&&p.length<=11&&validDetails(p)&&p[9]==null&&validStock(p)&&typeof p[3]==="string"&&p[3].length<=2000&&[0,1].every(i=>typeof p[i]==='string'&&norm(p[i])&&p[i].length<=2000)&&Number.isInteger(p[2])&&cats[p[2]]&&p[2]>0&&[p[4],p[5]??0].every(v=>Number.isInteger(v)&&v>=0&&v<=999999999)
 function storage(write,sale){
- if(lpSession)return write?lpWrite(write,sale):Promise.resolve(mine)
+ if(lpSession)return write?lpWrite(write,sale):lpRead()
  return new Promise((resolve,reject)=>{
  const t=db.transaction('local',write?'readwrite':'readonly'),s=t.objectStore('local')
  const r=s.get('parts')
  if(write)r.onsuccess=()=>{
  if(JSON.stringify(r.result??[])!==JSON.stringify(mine)){reject(Error('stale'));t.abort();return}
  s.put(write,'parts')
- if(sale){const sr=s.get('sales');sr.onsuccess=()=>s.put([sale,...(sr.result||[])],'sales')}
+ if(sale){const sr=s.get('sales');sr.onsuccess=()=>{try{s.put(Array.isArray(sale)?mergeRecords(sr.result||[],sale):[sale,...(sr.result||[])],'sales')}catch(err){reject(err);t.abort()}}}
  }
  t.oncomplete=()=>resolve(r.result);t.onabort=()=>reject(t.error)
  })
@@ -318,10 +318,10 @@ async function save(next,sale){
  if(!ready)return alert('Stockage indisponible.')
  if(data===demo&&Object.keys(cart).length&&!confirm('Quitter la démo et vider le devis fictif ?'))return
  busy=true
- try{await storage(next,sale)}catch(err){return alert(err?.message==='stale'?'Stock modifié. Actualisez le cloud ou rechargez le stock local avant de réessayer.':lpSession?'Enregistrement incertain. Actualisez le cloud avant de réessayer.':'Enregistrement impossible. Exportez une sauvegarde.')}finally{busy=false}
+ try{await storage(next,sale)}catch(err){return alert(err?.message==='stale'?'Stock modifié. Actualisez le cloud ou rechargez le stock local avant de réessayer.':(err?.message||'Enregistrement impossible. Exportez une sauvegarde.'))}finally{busy=false}
  $('movement').close()
  if(data===demo)reset()
- mine=next;if(sale)sales=[sale,...sales];$('availability').value='';$('mode').value='all';filter=0;$('q').value='';$('modal').close();rebuild();return true
+ mine=lpSession&&lpState?lpState.current.parts:next;if(lpSession&&lpState)sales=lpState.current.sales;else if(sale)sales=Array.isArray(sale)?mergeRecords(sales,sale):[sale,...sales];$('availability').value='';$('mode').value='all';filter=0;$('q').value='';$('modal').close();rebuild();return true
 }
 $('editor').onsubmit=e=>{
  e.preventDefault()
@@ -340,20 +340,43 @@ $('editor').onsubmit=e=>{
 }
 $('remove').onclick=()=>{if(confirm('Supprimer cette fiche, sa quantité et son historique, et la retirer du devis ?'))save(mine.filter(p=>p!==editing))}
 $('backup').onclick=()=>{
- if(!ready||!mine.length)return alert('Aucune pièce locale à exporter.')
- let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({format:'phones-v1',parts:mine},null,2)],{type:'application/json'}));a.download='Louest-Phones-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+ if(!ready)return alert('Stockage indisponible.')
+ try{downloadBackup({format:'phones-v2',createdAt:new Date().toISOString(),parts:mine,sales,quotes:quoteRead(),pending:lpState?.pending?{base:lpState.base,revision:lpState.revision,conflict:lpState.conflict||null}:null})}catch(e){alert(e.message||'Sauvegarde impossible.')}
+}
+
+function downloadBackup(record){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(record,null,2)],{type:'application/json'}));a.download='Louest-Parts-Sauvegarde-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+}
+const quoteLegacy='louest-phones.quotes.v1';
+function quoteSlot(){return lpSession?.user?.id?quoteLegacy+'.'+lpSession.user.id:quoteLegacy}
+function validQuote(q){return q&&typeof q.id==='string'&&typeof q.date==='string'&&typeof q.name==='string'&&typeof q.sub==='string'&&typeof q.total==='string'&&Number.isFinite(Number(q.labor))&&Number.isFinite(Number(q.discount))&&Array.isArray(q.rows)&&q.rows.every(r=>Array.isArray(r)&&r.length===4&&typeof r[0]==='string'&&typeof r[1]==='string'&&Number.isSafeInteger(r[2])&&r[2]>0&&Number.isFinite(r[3])&&r[3]>=0)}
+function quoteRead(){const saved=JSON.parse(localStorage.getItem(quoteSlot())||'[]');if(!Array.isArray(saved)||!saved.every(validQuote))throw Error('Devis locaux illisibles. Données conservées.');return saved}
+function quoteWrite(rows){if(!Array.isArray(rows)||!rows.every(validQuote))throw Error('Devis invalides');localStorage.setItem(quoteSlot(),JSON.stringify(rows))}
+function importPlan(parts,records,quotes,file){
+ if(!['phones-v1','phones-v2'].includes(file.format)||!Array.isArray(file.parts)||!file.parts.every(valid)||new Set(file.parts.map(key)).size!==file.parts.length)throw Error('Fichier de sauvegarde invalide.');
+ const incomingSales=file.format==='phones-v2'?file.sales:[],incomingQuotes=file.format==='phones-v2'?file.quotes:[];
+ if(!Array.isArray(incomingSales)||!incomingSales.every(validSale)||new Set(incomingSales.map(x=>x.id)).size!==incomingSales.length||!Array.isArray(incomingQuotes)||!incomingQuotes.every(validQuote)||new Set(incomingQuotes.map(x=>x.id)).size!==incomingQuotes.length)throw Error('Ventes ou devis invalides.');
+ const map=new Map(parts.map(p=>[key(p),p]));let duplicates=0;
+ for(const p of file.parts){if(map.has(key(p))){duplicates++;continue}map.set(key(p),p)}
+ return {parts:[...map.values()],sales:mergeRecords(records,incomingSales),quotes:mergeRecords(quotes,incomingQuotes),duplicates};
 }
 $('file').onchange=async e=>{
- const f=e.target.files[0];if(!f)return;e.target.value=''
+ const f=e.target.files[0];if(!f)return;e.target.value='';
+ if(busy||!ready)return alert('Stockage indisponible.');
  try{
- if(f.size>10000000)throw Error()
- const fileData=JSON.parse(await f.text());let rows=fileData.format==='phones-v1'?fileData.parts:null
- if(!Array.isArray(rows)||!rows.length||!rows.every(valid)||new Set(rows.map(key)).size!==rows.length)throw Error()
- let merged=new Map(mine.map(p=>[key(p),p])),dup=0
- for(let p of rows){if(merged.has(key(p)))dup++;merged.set(key(p),p)}
- if(confirm('Importer '+rows.length+' fiche(s) ? Références locales remplacées : '+dup+'.'))await save([...merged.values()])
- }catch{alert('Sauvegarde JSON invalide, trop grande ou contenant des doublons.')}
-}
+  if(f.size>50000000)throw Error('Fichier trop volumineux.');
+  const file=JSON.parse(await f.text());
+  if(file.pending)throw Error('Cette sauvegarde contient des opérations cloud non synchronisées. Conservez le fichier et réconciliez les transactions avant de restaurer.');
+  const latest=await storage();if(!Array.isArray(latest))throw Error('Stockage indisponible.');
+  if(!same(latest,mine)){mine=latest;rebuild()}
+  if(!lpSession)sales=await readSales();
+  const currentQuotes=quoteRead(),plan=importPlan(mine,sales,currentQuotes,file);
+  if(!confirm('Restaurer '+(plan.parts.length-mine.length)+' nouvelles références, '+(plan.sales.length-sales.length)+' ventes et '+(plan.quotes.length-currentQuotes.length)+' devis ? '+plan.duplicates+' références déjà présentes seront conservées. Les ventes restaurées ne déduisent pas le stock une deuxième fois.'))return;
+  if(!await save(plan.parts,plan.sales))return;
+  try{quoteWrite(mergeRecords(quoteRead(),plan.quotes))}catch(e){return alert('Stock et ventes restaurés. Devis non restaurés : conservez la sauvegarde et réessayez.')}
+  alert('Sauvegarde restaurée. Les références existantes sont conservées.');
+ }catch(e){alert(e.message||'Sauvegarde JSON invalide.')}
+};
 
 function validStock(p){
  return [p[6]??0,p[7]??0].every(n=>Number.isInteger(n)&&n>=0&&n<=999999999)&&
@@ -610,7 +633,7 @@ function renderSalesHistory(){
  $('exportSales').disabled=!filteredSales.length;
 }
 function toggleSaleDetail(i,btn){const row=$('saleDetail'+i);row.hidden=!row.hidden;btn.setAttribute('aria-expanded',String(!row.hidden));btn.textContent=row.hidden?'Détails':'Masquer'}
-async function listSales(){try{sales=await readSales()}catch{return alert('Historique indisponible.')};renderSalesSummary();renderSalesHistory()}
+async function listSales(){try{if(lpSession&&!busy&&!Object.keys(cart).length)await lpDashboard();sales=await readSales()}catch{return alert('Historique indisponible.')};renderSalesSummary();renderSalesHistory()}
 function setSalesPeriod(from,to){$('salesFrom').value=from;$('salesTo').value=to;renderSalesHistory()}
 $('salesHistory').onclick=()=>openView('history');
 $('salesSearch').oninput=renderSalesHistory;$('salesFrom').onchange=$('salesTo').onchange=renderSalesHistory;
@@ -642,8 +665,8 @@ $('checkout').onclick=async()=>{
  else if(!shortage)alert(e.message);
  return;
  }
- if(!confirm('Confirmer la vente de '+money(result.sale.total)+' ? Les pièces seront déduites du stock.')){$('checkout').disabled=false;return;}
- try{if(await save(result.next,result.sale)){reset();$('client').value='';$('feedback').textContent='Vente '+id+' enregistrée. Stock et ventes du jour actualisés.'}}finally{$('checkout').disabled=false;}
+ if(!confirm('Confirmer la vente de '+money(result.sale.total)+' ? Les pièces seront déduites du stock.'+(lpSession&&(lpConnection==='offline'||lpState?.pending)?'\nVente provisoire hors ligne : elle sera synchronisée au retour du réseau, sauf conflit avec un autre appareil.':''))){$('checkout').disabled=false;return;}
+ try{if(await save(result.next,result.sale)){reset();$('client').value='';$('feedback').textContent='Vente '+id+(lpState?.pending?' enregistrée sur cet appareil · synchronisation en attente.':' enregistrée. Stock et ventes du jour actualisés.')}}finally{$('checkout').disabled=false;}
 };
 // Existing catalogue cards which never had a stock movement can be initialized explicitly.
 function uninitialisedParts(parts){return parts.filter(p=>(p[6]??0)===0&&(p[8]==null||Array.isArray(p[8])&&!p[8].length))}
@@ -693,7 +716,7 @@ let historyStarted=false;
 function openView(view){
  if(!['dashboard','stock','sale','history'].includes(view))view='dashboard';
  document.body.dataset.view=view;
- if(view==='dashboard'&&ready)lpDashboard();
+ if(ready)lpDashboard();
  document.querySelectorAll('.workspaceNav button').forEach(b=>{if(b.dataset.view===view)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
  catalogTitle.textContent=view==='sale'?'Nouvelle vente / Devis':'Gestion du stock';
  catalogIntro.textContent=view==='sale'?'Recherchez une pièce, ajoutez-la au devis, puis confirmez la vente.':'Gérez les pièces, leur compatibilité et les quantités disponibles.';
@@ -864,7 +887,8 @@ let lpSession=null,lpVersion=0
 async function lpRequest(path,body,session,method='POST'){
  const headers={apikey:lpKey,'Content-Type':'application/json'}
  if(session){headers.Authorization='Bearer '+session.access_token;headers.Prefer='return=representation'}
- const response=await fetch(lpUrl+path,{method,headers,body:body?JSON.stringify(body):undefined,cache:'no-store',signal:AbortSignal.timeout(20000)})
+ let response;try{response=await fetch(lpUrl+path,{method,headers,body:body?JSON.stringify(body):undefined,cache:'no-store',signal:AbortSignal.timeout(12000)})}catch(e){throw Object.assign(Error('Connexion indisponible'),{network:true})}
+ if(response.status>=500||response.status===429)throw Object.assign(Error('Service cloud temporairement indisponible'),{network:true})
  if(response.status===409)throw Error('stale')
  if(!response.ok){
   const err=await response.json().catch(()=>({}))
@@ -880,31 +904,140 @@ async function lpRequest(path,body,session,method='POST'){
 }
 const lpTable='/rest/v1/lp_phone_inventory'
 const lpSlot='louest.phone.refresh'
-function lpRemember(session){
+async function tokenHash(token){const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));return Array.from(new Uint8Array(buf),b=>b.toString(16).padStart(2,'0')).join('')}
+async function lpRemember(session){
  try{
   if(session?.refresh_token){
    sessionStorage.setItem(lpSlot,session.refresh_token)
-   sessionStorage.setItem(lpSlot+'.cache',JSON.stringify({access_token:session.access_token,expires_at:session.expires_at,user:{email:session.user.email}}))
+   sessionStorage.setItem(lpSlot+'.cache',JSON.stringify({access_token:session.access_token,expires_at:session.expires_at,user:{email:session.user.email,id:session.user.id}}))
   }else{
    sessionStorage.removeItem(lpSlot)
    sessionStorage.removeItem(lpSlot+'.cache')
   }
  }catch{}
+ // A local account identifier is only usable with its matching persisted refresh token.
+ try{if(session?.refresh_token&&session.user?.id){
+ localStorage.setItem(lpSlot+'.identity',JSON.stringify({hash:await tokenHash(session.refresh_token),user:{id:session.user.id,email:session.user.email}}))
+ }else localStorage.removeItem(lpSlot+'.identity')}catch{}
 }
 async function lpRenew(token){
  const session=await lpRequest('/auth/v1/token?grant_type=refresh_token',{refresh_token:token})
- lpRemember(session)
+ await lpRemember(session)
  return session
 }
 async function lpEnsure(){
  if(Date.now()>=lpSession.expires_at*1000-60000)lpSession=await lpRenew(lpSession.refresh_token)
 }
+
+/* One durable journal per authenticated account. No cloud write is sent until
+   its complete local snapshot is committed. CAS protects against other devices. */
+let lpState=null,lpSyncing=false,lpDBPromise=null,lpConnection='online';
+function canonical(x){if(x===undefined)return undefined;if(x===null||typeof x!=='object')return JSON.stringify(x);if(Array.isArray(x))return '['+x.map(v=>canonical(v)??'null').join(',')+']';return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}'}
+const same=(a,b)=>canonical(a)===canonical(b);
+function uid(){return crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random().toString(36).slice(2)}
+function validSale(s){
+ return s&&typeof s.id==='string'&&s.id.length<200&&typeof s.name==='string'&&typeof s.day==='string'&&Number.isSafeInteger(s.time)&&Array.isArray(s.rows)&&s.rows.length>0&&s.rows.every(r=>r&&typeof r.ref==='string'&&typeof r.name==='string'&&Number.isSafeInteger(r.qty)&&r.qty>0&&Number.isFinite(r.price)&&r.price>=0&&(r.cost===null||Number.isFinite(r.cost)&&r.cost>=0))&&['subtotal','labor','discount','total'].every(k=>Number.isFinite(s[k])&&s[k]>=0)&&(s.purchase===null||Number.isFinite(s.purchase)&&s.purchase>=0);
+}
+function mergeRecords(current, incoming){
+ const map=new Map(current.map(x=>[x.id,x]));
+ for(const x of incoming){if(map.has(x.id)&&!same(map.get(x.id),x))throw Error('Conflit de transaction : '+x.id);map.set(x.id,x)}
+ return [...map.values()].sort((a,b)=>(b.time||0)-(a.time||0));
+}
+function validSnapshot(x){return x&&Array.isArray(x.parts)&&x.parts.every(valid)&&new Set(x.parts.map(key)).size===x.parts.length&&Array.isArray(x.sales)&&x.sales.every(validSale)&&new Set(x.sales.map(s=>s.id)).size===x.sales.length}
+function cloudDB(){
+ if(!lpDBPromise)lpDBPromise=new Promise((resolve,reject)=>{
+  const r=indexedDB.open('LouestPartsCloudJournal',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('accounts');
+  r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(Error('Sauvegarde locale cloud indisponible'));r.onblocked=()=>reject(Error('Stockage cloud local bloqué'));
+ }).catch(e=>{lpDBPromise=null;throw e});
+ return lpDBPromise;
+}
+async function cacheRead(owner){
+ if(window.lpDesktopStorage?.cloudRead)return window.lpDesktopStorage.cloudRead(owner);
+ const db=await cloudDB();
+ return new Promise((resolve,reject)=>{const t=db.transaction('accounts','readonly'),r=t.objectStore('accounts').get(owner);t.oncomplete=()=>resolve(r.result||null);t.onabort=()=>reject(t.error||Error('Lecture locale impossible'))});
+}
+async function cachePut(owner,expected,value){
+ if(window.lpDesktopStorage?.cloudPut){try{return await window.lpDesktopStorage.cloudPut(owner,expected?.stamp||null,value)}catch(e){if(String(e.message).includes('stale'))throw Error('stale');throw e}}
+ const db=await cloudDB();
+ return new Promise((resolve,reject)=>{
+  const t=db.transaction('accounts','readwrite'),os=t.objectStore('accounts'),r=os.get(owner);let error;
+  r.onsuccess=()=>{if((r.result?.stamp||null)!==(expected?.stamp||null)){error=Error('stale');t.abort();return}os.put(value,owner)};
+  t.oncomplete=()=>resolve(value);t.onabort=()=>reject(error||t.error||Error('Sauvegarde locale impossible : espace insuffisant'));
+ });
+}
+const snapshot=row=>({parts:row?.parts||[],sales:row?.sales||[]});
+function stateFor(row){return {stamp:uid(),revision:row?.revision||0,base:snapshot(row),current:snapshot(row),pending:false}}
+function lpStatus(){
+ if(!lpSession)return;
+ $('lpConflict').hidden=!lpState?.conflict;
+ const badge=lpState?.conflict?' · CONFLIT — opérations conservées, exportez la sauvegarde':lpState?.pending?' · Opérations locales À SYNCHRONISER (provisoires)':lpConnection==='offline'?' · Hors ligne (copie locale)':' · Synchronisé';
+ $('lpLabel').textContent='Cloud · '+lpSession.user.email+badge;
+}
+function mergeCloud(base,local,remote){
+ // The entire transaction is rejected if the same reference changed on two devices.
+ const b=new Map(base.parts.map(p=>[key(p),p])),l=new Map(local.parts.map(p=>[key(p),p])),r=new Map(remote.parts.map(p=>[key(p),p]));
+ for(const k of new Set([...b.keys(),...l.keys()])){
+  if(same(b.get(k),l.get(k)))continue;
+  if(!same(b.get(k),r.get(k))&&!same(l.get(k),r.get(k)))throw Error('Conflit sur la référence '+k);
+  if(l.has(k))r.set(k,l.get(k));else r.delete(k);
+ }
+ return {parts:[...r.values()],sales:mergeRecords(remote.sales,local.sales)};
+}
+async function remoteRow(){
+ if(navigator.onLine===false)throw Object.assign(Error('Hors ligne'),{network:true});
+ await lpEnsure();
+ let rows;
+ try{rows=await lpRequest(lpTable+'?select=parts,sales,revision',null,lpSession,'GET')}
+ catch(e){if(!e.renew)throw e;lpSession=await lpRenew(lpSession.refresh_token);rows=await lpRequest(lpTable+'?select=parts,sales,revision',null,lpSession,'GET')}
+ if(!Array.isArray(rows)||rows.length>1||rows[0]&&!validSnapshot(rows[0]))throw Error('Format cloud incompatible');
+ return rows[0]||null;
+}
+async function lpStore(next){lpState=await cachePut(lpSession.user.id,lpState,next);lpVersion=lpState.revision;return lpState}
+async function lpSync(){
+ if(lpSyncing)return;
+ lpSyncing=true;
+ try{
+  const row=await remoteRow(),remote=snapshot(row);
+  lpConnection='online';
+  if(!lpState?.pending){if(!row&&lpState?.revision)throw Error('Stock cloud absent. Données locales conservées.');await lpStore(stateFor(row));return}
+  if(!row&&lpState.revision)throw Error('Stock cloud absent. Données locales conservées.');
+  let target;
+  try{target=mergeCloud(lpState.base,lpState.current,remote)}catch(e){
+   await lpStore({...lpState,stamp:uid(),conflict:e.message});
+   return;
+  }
+  if(!same(target,remote)){
+   const revision=row?.revision||0;
+   // Save the precise retry base before issuing a potentially uncertain request.
+   await lpStore({...lpState,stamp:uid(),revision,base:remote,current:target,conflict:null});
+   const rows=await lpRequest(lpTable+(revision?'?revision=eq.'+revision+'&select=parts,sales,revision':'?select=parts,sales,revision'),target,lpSession,revision?'PATCH':'POST');
+   if(!Array.isArray(rows)||rows.length!==1||!validSnapshot(rows[0]))throw Error('stale');
+   await lpStore(stateFor(rows[0]));
+  }else await lpStore(stateFor(row));
+ }catch(e){
+  if(e.network){lpConnection='offline';if(!lpState)throw e}
+  else if(e.message==='stale'&&lpState?.pending){lpConnection='offline'} // next poll safely retries
+  else {lpConnection='offline';throw e;}
+ }finally{lpSyncing=false;lpStatus()}
+}
+async function lpRead(){
+ if(!lpState)throw Error('Copie locale non initialisée');
+ // Current UI must adopt returned parts before another write.
+ await lpSync();
+ sales=lpState.current.sales;
+ return lpState.current.parts;
+}
 async function lpWrite(parts,sale){
- await lpEnsure()
- const payload={parts,sales:sale?[sale,...sales]:sales}
- const rows=await lpRequest(lpTable+(lpVersion?'?revision=eq.'+lpVersion+'&select=revision':'?select=revision'),payload,lpSession,lpVersion?'PATCH':'POST')
- if(rows.length!==1)throw Error('stale')
- lpVersion=rows[0].revision
+ if(!lpState)throw Error('Stock cloud non initialisé');
+ if(lpState.conflict)throw Error(lpState.conflict+' — exportez les opérations et vérifiez les stocks avant de réessayer.');
+ if(!same(lpState.current.parts,mine))throw Error('stale');
+ const next={parts,sales:Array.isArray(sale)?mergeRecords(sales,sale):sale?[sale,...sales]:sales};
+ if(!validSnapshot(next))throw Error('Données invalides');
+ await lpStore({...lpState,stamp:uid(),current:next,pending:true});
+ // Once persisted, report the sale as saved locally, even if the response is lost.
+ try{await lpSync()}catch(e){lpConnection='offline';console.warn('Synchronisation différée',e.message)}
+ lpStatus();
 }
 document.querySelector('header').insertAdjacentHTML('afterend',`
 <style>
@@ -916,7 +1049,7 @@ document.querySelector('header').insertAdjacentHTML('afterend',`
 #lpLogin p{margin:0;line-height:1.45;font-size:14px}
 @media print{#lpBar{display:none}}
 </style>
-<div id="lpBar"><span id="lpLabel" style="flex:1">Téléphones · Stock local</span><button id="lpConnect" disabled>Connexion cloud</button><button id="lpExit" hidden>Déconnexion</button></div>
+<div id="lpBar"><span id="lpLabel" style="flex:1">Téléphones · Stock local</span><button id="lpConnect" disabled>Connexion cloud</button><button id="lpConflict" hidden>Résoudre le conflit</button><button id="lpExit" hidden>Déconnexion</button></div>
 <dialog id="lpLogin"><form id="lpForm"><strong>Louest Parts Mobile · Cloud</strong>
 <p>Première visite ? Cliquez sur « Créer un compte ». Compte existant ? Cliquez sur « Se connecter ». Les devis restent sur cet appareil. Connexion Internet requise.</p>
 <input type="email" id="lpEmail" aria-label="E-mail" placeholder="E-mail" autocomplete="username" required>
@@ -929,32 +1062,55 @@ $('lpConnect').onclick=async()=>{
  if(!lpSession){$('lpLogin').showModal();return}
  busy=true
  document.querySelector('main').inert=true
- try{await lpEnsure();await lpOpen(lpSession,false)}catch{$('lpLabel').textContent='Cloud · Actualisation impossible · Données non actualisées';alert('Actualisation impossible. Vérifiez Internet ou reconnectez-vous.')}finally{busy=false;document.querySelector('main').inert=false}
+ try{await lpRead();mine=lpState.current.parts;sales=lpState.current.sales;rebuild();renderSalesHistory();lpStatus()}catch(e){alert(e.message||'Actualisation impossible. Les données locales sont conservées.')}finally{busy=false;document.querySelector('main').inert=false}
 }
 $('lpExit').onclick=async()=>{
- if(busy||!confirm('Revenir au stock local ? Le panier en cours sera vidé.'))return
+ if(busy)return;
+ if(lpState?.pending)return alert('Des opérations attendent la synchronisation. Réessayez en ligne. En cas de conflit, utilisez Résoudre le conflit.');
+ if(!confirm('Revenir au stock local ? Le panier en cours sera vidé.'))return
  busy=true
- lpRemember(null)
+ await lpRemember(null)
  try{if(lpSession)await lpRequest('/auth/v1/logout?scope=local',null,lpSession)}catch{}finally{location.reload()}
 }
+$('lpConflict').onclick=async()=>{
+ if(busy||!lpState?.conflict)return;
+ if(!confirm(lpState.conflict+'\nLes opérations locales sont conservées. Télécharger un fichier de récupération avant toute décision ?'))return;
+ try{downloadBackup({format:'phones-v2',createdAt:new Date().toISOString(),parts:lpState.current.parts,sales:lpState.current.sales,quotes:quoteRead(),pending:{base:lpState.base,revision:lpState.revision,conflict:lpState.conflict}})}catch(e){return alert('Export impossible : '+e.message)}
+ alert('Le fichier contient vos opérations locales. Comparez-le avec le stock cloud et ne ressaisissez pas une vente déjà enregistrée.');
+ if(!confirm('Revenir au stock cloud en abandonnant les opérations locales en conflit ? Faites-le UNIQUEMENT après avoir enregistré le fichier et vérifié les transactions.'))return;
+ busy=true;
+ try{
+  const row=await remoteRow();if(!row&&lpState.revision)throw Error('Stock cloud absent');
+  await lpStore(stateFor(row));mine=lpState.current.parts;sales=lpState.current.sales;rebuild();renderSalesHistory();lpStatus();
+ }catch(e){alert(e.message+' — Les opérations locales restent conservées.')}finally{busy=false}
+};
 $('lpCancel').onclick=()=>{if(!busy)$('lpLogin').close()}
 $('lpLogin').oncancel=e=>{if(busy)e.preventDefault()}
 $('lpLogin').onclose=()=>{$('lpPass').value=''}
 async function lpOpen(session,first){
- const rows=await lpRequest(lpTable+'?select=parts,sales,revision',null,session,'GET')
- let row=rows[0]
- if(!row&&first&&(mine.length||sales.length)&&confirm('Compte vide. Copier '+mine.length+' références et '+sales.length+' ventes locales vers '+session.user.email+' ? Annuler ouvre un stock cloud vide.')){
-  row=(await lpRequest(lpTable,{parts:mine,sales},session))[0]
+ if(!session.user?.id){
+  const u=await lpRequest('/auth/v1/user',null,session,'GET');session.user=u;
  }
- if(row&&(!Array.isArray(row.parts)||!row.parts.every(valid)||!Array.isArray(row.sales)))throw Error('Format de stock incompatible.')
- lpRemember(session)
- lpSession=session;lpVersion=row?.revision||0
- mine=row?.parts||[];sales=row?.sales||[];ready=true
+ const cached=await cacheRead(session.user.id);
+ if(cached&&(!validSnapshot(cached.base)||!validSnapshot(cached.current)))throw Error('Sauvegarde locale cloud illisible. Données conservées.');
+ const localParts=mine,localSales=sales;
+ lpSession=session;lpState=cached;lpVersion=cached?.revision||0;
+ try{
+  if(first&&!cached){
+   const row=await remoteRow();
+   await lpStore(stateFor(row));
+   if(!row&&(localParts.length||localSales.length)&&confirm('Compte vide. Copier '+localParts.length+' références et '+localSales.length+' ventes locales vers '+session.user.email+' ?')){
+    await lpStore({...lpState,stamp:uid(),pending:true,current:{parts:localParts,sales:localSales}});
+   }
+  }
+  await lpSync();
+ }catch(e){if(!lpState){lpSession=null;throw e}if(!e.network&&e.message!=='stale'){lpSession=null;throw e}}
+ await lpRemember(lpSession);
+ mine=lpState.current.parts;sales=lpState.current.sales;ready=true;
  if(first){reset();$('client').value=''}
- rebuild();renderSalesSummary();renderSalesHistory()
- $('lpLabel').textContent='Cloud · '+session.user.email+' · Devis locaux'
- $('lpConnect').textContent='Actualiser';$('lpExit').hidden=false
- $('lpLogin').close()
+ rebuild();renderSalesSummary();renderSalesHistory();lpStatus();
+ $('lpConnect').textContent='Actualiser';$('lpExit').hidden=false;
+ $('lpLogin').close();
 }
 $('lpForm').onsubmit=async e=>{
  e.preventDefault()
@@ -1136,23 +1292,13 @@ document.head.insertAdjacentHTML('beforeend',`<style>
 @media print{#devicePanel,.deskTools,.deskGrid,.deskSearch{display:none!important}}
 </style>`)
 async function lpDashboard(){
- if(!lpSession||busy||document.body.dataset.view!=='dashboard'||document.querySelector('dialog[open]')||Object.keys(cart).length)return
+ if(!lpSession||busy||movingBusy||document.querySelector('dialog[open]')||Object.keys(cart).length)return
  busy=true
  try{
-  await lpEnsure()
-  const session=lpSession
-  const rows=await lpRequest(lpTable+'?select=parts,sales,revision',null,session,'GET')
-  if(document.body.dataset.view!=='dashboard'||document.querySelector('dialog[open]')||Object.keys(cart).length)return
-  const row=rows[0]
-  if(!row&&lpVersion)throw Error('Stock absent')
-  if(row&&row.revision!==lpVersion){
-   if(!Array.isArray(row.parts)||!row.parts.every(valid)||!Array.isArray(row.sales))throw Error('Format')
-   mine=row.parts;sales=row.sales;lpVersion=row.revision;rebuild()
-  }
+  const latest=await lpRead();
+  if(!same(mine,latest)){mine=latest;rebuild()}
   renderSalesSummary();renderSalesHistory()
-  $('lpLabel').textContent='Cloud · '+session.user.email+' · Devis locaux'
- }catch{$('lpLabel').textContent='Cloud · Données non actualisées · Cliquez sur Actualiser'}
- finally{busy=false}
+ }catch(e){lpConnection='offline';lpStatus()}finally{busy=false}
 }
 let lpRetry=false
 async function lpBoot(){
@@ -1162,22 +1308,23 @@ async function lpBoot(){
   cached=JSON.parse(sessionStorage.getItem(lpSlot+'.cache'))
  }catch{}
  if(!token)return start()
+ if(!cached?.user?.id){try{const identity=JSON.parse(localStorage.getItem(lpSlot+'.identity'));if(identity?.hash===await tokenHash(token))cached={user:identity.user,expires_at:0}}catch{}}
  busy=true
  const main=document.querySelector('main')
  main.inert=true
  $('lpLabel').textContent='Connexion au cloud…'
  try{
-  if(cached?.access_token&&cached.expires_at*1000>Date.now()+60000){
+  if(cached?.user?.id&&(cached.access_token&&cached.expires_at*1000>Date.now()+60000||navigator.onLine===false)){
    try{await lpOpen({...cached,refresh_token:token},false);return}
    catch(err){if(!err.renew)throw err}
   }
-  await lpOpen(await lpRenew(token),false)
+  try{await lpOpen(await lpRenew(token),false)}catch(e){if(!e.network||!cached?.user?.id)throw e;await lpOpen({...cached,refresh_token:token,expires_at:0},false)}
  }catch(err){
-  lpSession=null;lpVersion=0;mine=[];sales=[];ready=false
+  lpSession=null;lpState=null;lpVersion=0;mine=[];sales=[];ready=false
   if(err.expired){
    lpRetry=false
    $('lpConnect').textContent='Connexion cloud';$('lpExit').hidden=true
-   lpRemember(null)
+   await lpRemember(null)
    await start()
    $('lpLabel').textContent='Session expirée · Stock local'
   }else{
@@ -1194,4 +1341,6 @@ async function lpBoot(){
  }
 }
 window.addEventListener('online',()=>lpRetry&&!busy?lpBoot():lpDashboard())
+window.addEventListener('offline',()=>{lpConnection='offline';lpStatus()});
+setInterval(()=>{if(!document.hidden){if(lpRetry&&!busy&&navigator.onLine)lpBoot();else lpDashboard()}},12000);
 lpBoot().finally(()=>$('lpConnect').disabled=false)

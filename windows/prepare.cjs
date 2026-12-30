@@ -3,10 +3,10 @@ const path=require('node:path');
 const file=path.resolve(process.argv[2]||'desktop/phones.js');
 let src=fs.readFileSync(file,'utf8').replace(/\r\n/g,'\n');
 function patch(needle,replacement){if(!src.includes(needle))throw Error('Windows patch anchor missing: '+needle.slice(0,100));src=src.replace(needle,replacement);}
-patch('function storage(write,sale){\n if(lpSession)return write?lpWrite(write,sale):Promise.resolve(mine)',`let desktopLocal=false;
+patch('function storage(write,sale){\n if(lpSession)return write?lpWrite(write,sale):lpRead()',`let desktopLocal=false;
 const desktopBridge=window.lpDesktopStorage;
 function storage(write,sale){
- if(lpSession)return write?lpWrite(write,sale):Promise.resolve(mine)
+ if(lpSession)return write?lpWrite(write,sale):lpRead()
  if(desktopLocal)return write?desktopBridge.commit(mine,write,sale).then(x=>x.parts):desktopBridge.read().then(x=>x.parts)`);
 patch('function readSales(){if(lpSession)return Promise.resolve(sales);',`function readSales(){if(lpSession)return Promise.resolve(sales);
  if(desktopLocal)return desktopBridge.read().then(x=>x.sales);`);
@@ -56,15 +56,15 @@ async function start(){
  rebuild()
 }`+src.slice(b);
 patch("(lpSession?'Cloud':'Stock local')","(lpSession?'Cloud':desktopLocal?'Stock local Windows':'Stock local')");
-patch('function lpRemember(session){','let lpSessionPersistFailed=false;\nasync function lpRemember(session){');
-patch(' }catch{}\n}\nasync function lpRenew(token){',` }catch{}
+patch('async function lpRemember(session){','let lpSessionPersistFailed=false;\nasync function lpRemember(session){');
+patch('}else localStorage.removeItem(lpSlot+\'.identity\')}catch{}\n}\nasync function lpRenew(token){',` }else localStorage.removeItem(lpSlot+'.identity')}catch{}
  if(desktopBridge){
   try{await desktopBridge.sessionSave(session?.refresh_token||null);lpSessionPersistFailed=false}
   catch{lpSessionPersistFailed=true;if(!session)alert('Impossible de supprimer la session Windows. Réessayez la déconnexion.')}
  }
 }
 async function lpRenew(token){`);
-src=src.replace(/(?<!function )\blpRemember\((session|null)\)/g,'await lpRemember($1)');
+// lpRemember is already async in the shared app.
 patch(' if(!token)return start()',
 ` if(!token&&desktopBridge&&!desktopBridge.testMode){try{token=await desktopBridge.sessionLoad()}catch{lpSessionPersistFailed=true}}
  if(!token)return start()`);

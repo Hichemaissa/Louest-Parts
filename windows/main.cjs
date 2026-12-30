@@ -50,7 +50,26 @@ function writeSession(token){
   fs.renameSync(tmp,file);return true;
  }catch(e){try{fs.unlinkSync(tmp)}catch{}throw e;}
 }
+function accountFile(owner){
+ if(typeof owner!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(owner))throw Error('Invalid account');
+ return path.join(app.getPath('userData'),'cloud-'+owner+'.enc');
+}
+function cloudRead(owner){
+ try{if(!safeStorage.isEncryptionAvailable())throw Error('Windows encryption unavailable');return JSON.parse(safeStorage.decryptString(fs.readFileSync(accountFile(owner))))}
+ catch(e){if(e.code==='ENOENT')return null;throw e}
+}
+function cloudPut(owner,stamp,value){
+ const current=cloudRead(owner);if((current?.stamp||null)!==stamp)throw Error('stale');
+ if(!value||typeof value.stamp!=='string'||!value.base||!value.current)throw Error('Invalid journal');
+ const payload=JSON.stringify(value);if(Buffer.byteLength(payload)>50*1024*1024)throw Error('Storage limit');
+ const file=accountFile(owner),tmp=file+'.tmp-'+process.pid;
+ fs.mkdirSync(path.dirname(file),{recursive:true});
+ try{const fd=fs.openSync(tmp,'w',0o600);try{fs.writeFileSync(fd,safeStorage.encryptString(payload));fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
+ fs.renameSync(tmp,file);return value}catch(e){try{fs.unlinkSync(tmp)}catch{}throw e}
+}
 function register(){
+ ipcMain.handle('lp:cloud:read',(event,owner)=>{checkSender(event);return cloudRead(owner)});
+ ipcMain.handle('lp:cloud:put',(event,owner,stamp,value)=>{checkSender(event);return cloudPut(owner,stamp,value)});
  ipcMain.handle('lp:session:load',event=>{checkSender(event);return readSession()});
  ipcMain.handle('lp:session:save',(event,token)=>{checkSender(event);return writeSession(token)});
  ipcMain.handle('lp:storage:read',event=>{checkSender(event);return read()});
@@ -59,7 +78,10 @@ function register(){
   checkSender(event);const current=read();
   if(!current||JSON.stringify(current.parts)!==JSON.stringify(expected))throw Error('stale');
   if(!Array.isArray(parts))throw Error('Invalid stock');
-  return persist({parts,sales:sale?[sale,...current.sales]:current.sales});
+  let sales=current.sales;
+  if(Array.isArray(sale)){const map=new Map(sales.map(x=>[x.id,x]));for(const x of sale){if(map.has(x.id)&&JSON.stringify(map.get(x.id))!==JSON.stringify(x))throw Error('Conflicting sale');map.set(x.id,x)}sales=[...map.values()].sort((a,b)=>b.time-a.time)}
+  else if(sale)sales=[sale,...sales];
+  return persist({parts,sales});
  });
 }
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));

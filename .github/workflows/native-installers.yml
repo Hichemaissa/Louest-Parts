@@ -4,37 +4,12 @@ on:
   push:
     paths:
       - '.github/workflows/native-installers.yml'
+      - 'phones.js'
+      - 'index.html'
+      - 'tests/**'
 permissions:
   contents: read
 jobs:
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - shell: pwsh
-        run: |
-          mkdir desktop
-          Copy-Item index.html,phones.js,lp-192.png desktop
-          Set-Location desktop
-          '{"name":"louest-parts","version":"1.0.0","main":"main.cjs","description":"Louest Parts","author":"Louest Parts"}' | Set-Content package.json
-          @'
-          const {app,BrowserWindow}=require('electron');
-          app.whenReady().then(()=>{
-            const w=new BrowserWindow({width:1280,height:850,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true}});
-            w.webContents.setWindowOpenHandler(()=>({action:'deny'}));
-            w.loadFile('index.html');
-          });
-          app.on('window-all-closed',()=>app.quit());
-          '@ | Set-Content main.cjs
-          npm install --save-dev electron@35 electron-builder@26
-          npx electron-builder --win nsis --x64 --config.productName="Louest Parts" --config.appId=com.louest.parts --publish never
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Louest-Parts-Windows
-          path: desktop/dist/*.exe
   android:
     runs-on: ubuntu-24.04
     steps:
@@ -42,6 +17,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Test cloud sync and backup logic
+        run: node tests/cloud-sync.cjs
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
