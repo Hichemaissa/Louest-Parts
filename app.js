@@ -124,7 +124,7 @@ function render(){
  }).join('')||'<div class=empty>Aucune pièce trouvée. Vérifiez le modèle ou ajoutez une référence.</div>'
 }
 function stockError(p,wanted){return 'Stock insuffisant : '+(p?.[1]||'pièce inconnue')+' — Disponible : '+(p?.[6]??0)+' ; Demandé : '+wanted+'. '+((p?.[6]??0)===0?'Enregistrez une Entrée de stock si vous avez réellement la pièce.':'Réduisez la quantité du devis.')}
-function change(i,d){if(!data[i]||busy)return;const n=(cart[i]||0)+d;if(d>0&&n>(data[i][6]??0))return alert(stockError(data[i],n));if(n>0)cart[i]=n;else delete cart[i];calc()}
+function change(i,d){if(!data[i]||busy)return;const n=(cart[i]||0)+d;if(n>0)cart[i]=n;else delete cart[i];calc()}
 function quickSale(i){
  const p=data[i];if(!p||busy)return;
  if(!(p[6]>0))return alert(stockError(p,1));
