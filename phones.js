@@ -88,7 +88,7 @@ function rebuild(){
  data=[...mine]
  cart={};for(const [id,n] of items){let i=data.findIndex(p=>key(p)===id);if(i>=0&&data[i][4]!=null)cart[i]=n}
  $('suggestions').replaceChildren(...[...new Set(data.flatMap(p=>[p[1],...p[3].split(',').map(x=>x.trim())]))].map(s=>new Option(s,s)))
- render();calc()
+ deskRefresh();render();calc()
 }
 function searchPart(p,term,words){
  const fields=[p[0],p[1],specsText(p),...Object.values(infoOf(p)),cats[p[2]],['','écran afficheur display','port usb fiche dock','batterie battery','chargeur secteur','appareil photo caméra','','tactile digitizer','carte mère','écouteur speaker','micro','flex','cadre','protection','dos cache arrière','accessoire'][p[2]]].map(norm)
@@ -357,7 +357,7 @@ function stockSummary(){
  $('overview').innerHTML+='<details><summary>Valeur du stock au prix d’achat</summary>'+money(mine.reduce((sum,p)=>sum+(p[6]||0)*(p[5]||0),0))+(missing?' · Hors '+missing+' référence(s) sans prix d’achat':'')+'</details>'
  renderSalesSummary()
  if($('initialiseStock')){$('initialiseStock').hidden=!uninitialisedParts(mine).length;$('initialiseStock').textContent='Initialiser le stock ('+uninitialisedParts(mine).length+')'}
- $('status').textContent=ready?'Stock local · Seule une vente validée ou un mouvement modifie les quantités.':'Stockage indisponible.'
+ $('status').textContent=ready?(lpSession?'Cloud':'Stock local')+' · Seule une vente validée ou un mouvement modifie les quantités.':'Stockage indisponible.'
 }
 function stockLine(p,i){
  const n=p[6]??0
@@ -885,4 +885,169 @@ $('lpForm').onsubmit=async e=>{
  }catch(err){$('lpMsg').textContent=err.message==='stale'?'Stock déjà créé. Reconnectez-vous.':err.message}
  finally{busy=false;$('lpPass').value=''}
 }
+
+// Device compatibility is always a direct link recorded on the part.
+function deviceKey(s){return s.trim().replace(/\s+/g,' ').toLowerCase()}
+function deviceIndex(parts){
+ const map=new Map()
+ parts.forEach((p,i)=>{
+  const seen=new Set()
+  for(const raw of p[3].split(',')){
+   const model=raw.trim(),k=deviceKey(model)
+   if(!k||seen.has(k))continue
+   seen.add(k)
+   if(!map.has(k))map.set(k,{model,links:[]})
+   map.get(k).links.push({i,verified:!!p[10]?.checked?.includes(model)})
+  }
+ })
+ return [...map.values()].sort((a,b)=>a.model.localeCompare(b.model,'fr',{numeric:true}))
+}
+let devices=[],selectedDevice=null
+document.body.insertAdjacentHTML('beforeend',`
+<dialog id="devicePanel" aria-labelledby="deviceTitle">
+<div class="deskLine"><strong id="deviceTitle">Compatibilité</strong><button id="closeDevices" aria-label="Fermer">✕</button></div>
+<p class="deskHint">Sélectionnez la variante exacte du téléphone. Les liens sont renseignés dans vos fiches.</p>
+<input id="deviceFind" type="search" placeholder="Marque, modèle ou code du téléphone" aria-label="Chercher un téléphone">
+<div id="deviceChoices"></div>
+<div id="deviceDetail" hidden>
+<div class="deskLine"><b id="deviceName"></b><button id="deviceBack">Changer</button></div>
+<div class="deviceOptions"><select id="deviceFamily" aria-label="Famille de pièces"></select>
+<label><input type="checkbox" id="deviceVerified" checked> Vérifiées</label>
+<label><input type="checkbox" id="deviceStock"> En stock</label></div>
+<div id="deviceCount"></div><div id="deviceRows"></div></div>
+</dialog>`)
+$('deviceFamily').replaceChildren(...cats.map((c,i)=>new Option(c,i)))
+document.querySelector('.workspaceNav').insertAdjacentHTML('beforeend','<button id="deviceNav" onclick="showDevices()">⌕ Compatibilité</button>')
+$('dashboardGrid').insertAdjacentHTML('beforebegin',`
+<div class="deskSearch"><button onclick="showDevices()" id="findDevice">⌕ &nbsp; Trouver les pièces d’un téléphone</button><button onclick="openView('sale');$('q').focus();$('q').select()">▥ &nbsp; Vente par code-barres</button></div>`)
+$('dashboardGrid').insertAdjacentHTML('afterend',`
+<div class="deskGrid">
+<section><div class="deskLine"><b>À réapprovisionner</b><select id="restockType" aria-label="Alerte"><option value="">Tout</option><option value="out">Ruptures</option><option value="low">Stock faible</option></select></div><div id="restockList"></div></section>
+<section><div class="deskLine"><b>Compatibilité des pièces</b><button onclick="showDevices()">Explorer</button></div><div id="coverage"></div><div id="reviewList"></div></section>
+</div>`)
+$('filters').insertAdjacentHTML('beforebegin','<div class="deskLine deskTools"><button onclick="showDevices($(\'q\').value)">⌕ Par téléphone</button><button onclick="clearDeskFilters()">Effacer les filtres</button></div>')
+$('models').insertAdjacentHTML('afterend','<small>Séparez les modèles par une virgule. Gardez le code et la variante dans le même nom, ex. Samsung Galaxy A36 5G (SM-A366B).</small>')
+$('checks').insertAdjacentHTML('beforebegin','<select id="reuseDevice" aria-label="Ajouter un modèle existant"></select>')
+$('reuseDevice').onchange=()=>{
+ const d=devices[Number($('reuseDevice').value)]
+ if($('reuseDevice').value!==''&&d){
+ const list=modelList()
+ if(!list.some(m=>deviceKey(m)===deviceKey(d.model)))list.push(d.model)
+ const value=list.join(', ')
+ if(value.length<=2000){$('models').value=value;$('models').oninput()}
+ else alert('Liste trop longue.')
+ }
+ $('reuseDevice').value=''
+}
+function clearDeskFilters(){
+ filter=0;$('q').value='';$('availability').value='';$('sort').value='0';render()
+}
+function deviceChoices(){
+ selectedDevice=null
+ $('deviceDetail').hidden=true;$('deviceChoices').hidden=false
+ const words=$('deviceFind').value.trim().split(/\s+/).map(norm)
+ const list=devices.map((d,i)=>({d,i})).filter(({d})=>words.every(w=>norm(d.model).includes(w)))
+ $('deviceChoices').innerHTML=list.map(({d,i})=>'<button class="deviceChoice" onclick="pickDevice('+i+')"><b>'+esc(d.model)+'</b><small>'+d.links.filter(x=>x.verified).length+' vérifiée(s) sur '+d.links.length+' références →</small></button>').join('')||'<p>Aucun modèle trouvé. Ajoutez les téléphones compatibles dans la fiche de chaque pièce.</p>'
+}
+function showDevices(term=''){
+ $('deviceFind').value=term;$('deviceStock').checked=false;$('deviceVerified').checked=true;$('deviceFamily').value='0'
+ deviceChoices();$('devicePanel').showModal();$('deviceFind').focus()
+}
+function pickDevice(i){
+ selectedDevice=devices[i];$('deviceChoices').hidden=true;$('deviceDetail').hidden=false
+ $('deviceName').textContent=selectedDevice.model
+ deviceResults()
+}
+function deviceResults(){
+ if(!selectedDevice)return
+ const group=selectedDevice.links.filter(x=>(!+$('deviceFamily').value||data[x.i][2]===+$('deviceFamily').value)&&(!$('deviceStock').checked||data[x.i][6]>0))
+ const rows=group.filter(x=>!$('deviceVerified').checked||x.verified).sort((a,b)=>Number(b.verified)-Number(a.verified)||(data[b.i][6]||0)-(data[a.i][6]||0))
+ $('deviceCount').textContent=rows.length+' référence(s) affichée(s) · '+group.filter(x=>!x.verified).length+' à vérifier dans cette sélection'
+ $('deviceRows').innerHTML=rows.map(({i,verified})=>{
+ const p=data[i],qty=p[6]||0
+ const similar=p[3].split(',').map(m=>m.trim()).filter(m=>m&&deviceKey(m)!==deviceKey(selectedDevice.model))
+ return '<article class="devicePart"><small class="'+(verified?'yes':'pending')+'">'+(verified?'✓ Vérifiée manuellement':'À vérifier')+' · '+esc(cats[p[2]])+'</small><b>'+esc(p[0])+'</b><span>'+esc(p[1])+' · '+qty+' en stock · '+(p[4]==null?'Prix à définir':money(p[4]))+'</span>'+(similar.length?'<details><summary>Autres modèles ('+similar.length+')</summary>'+similar.map(m=>modelBadge(p,m)).join('<br>')+'</details>':'')+'<div><button onclick="deviceAction('+i+',false)">Fiche</button> '+(verified&&qty&&p[4]!=null?'<button class="primary" onclick="deviceAction('+i+',true)">Ajouter au devis</button>':'')+'</div></article>'
+ }).join('')||'<p>Aucune pièce avec ces filtres. Décochez « Vérifiées » pour consulter les liens en attente.</p>'
+}
+function deviceAction(i,sell){
+ $('devicePanel').close()
+ if(!sell){edit(i);return}
+ if((cart[i]||0)>=(data[i][6]||0))return alert('Quantité disponible déjà dans le devis.')
+ openView('sale');change(i,1);$('quote').scrollIntoView({block:'start'})
+}
+$('deviceFind').oninput=deviceChoices;$('deviceBack').onclick=()=>{$('deviceFind').value='';deviceChoices();$('deviceFind').focus()}
+$('closeDevices').onclick=()=>$('devicePanel').close()
+$('deviceFamily').onchange=$('deviceStock').onchange=$('deviceVerified').onchange=deviceResults
+function deskRefresh(){
+ devices=deviceIndex(data)
+ $('reuseDevice').replaceChildren(new Option('＋ Réutiliser un modèle du stock',''),...devices.map((d,i)=>new Option(d.model,i)))
+ $('reuseDevice').hidden=!devices.length
+ const rows=data.map((p,i)=>({p,i}))
+ const todo=rows.filter(({p})=>!p[3].trim()||p[3].split(',').some(m=>!p[10]?.checked?.includes(m.trim())))
+ const done=data.length-todo.length
+ $('coverage').innerHTML='<strong>'+done+' / '+data.length+'</strong> fiches entièrement vérifiées · '+devices.length+' modèles<progress max="'+(data.length||1)+'" value="'+done+'"></progress>'
+ $('reviewList').innerHTML=todo.map(({p,i})=>deskRow(p,i,p[3].trim()?'À confirmer':'Modèle absent','edit','Compléter')).join('')||'<p>'+(data.length?'Toutes les fiches sont vérifiées.':'Ajoutez une pièce et ses modèles compatibles pour commencer.')+'</p>'
+ restock()
+}
+function deskRow(p,i,desc,action,label){
+ return '<div class="deskLine deskRow"><div><b>'+esc(p[1])+' · '+esc(p[0])+'</b><small>'+esc(desc)+'</small></div><button onclick="'+action+'('+i+',1)">'+label+'</button></div>'
+}
+function restock(){
+ const type=$('restockType').value
+ const rows=data.map((p,i)=>({p,i})).filter(({p})=>!p[6]?type!=='low':type!=='out'&&p[6]<=p[7]).sort((a,b)=>(a.p[6]||0)-(b.p[6]||0))
+ $('restockList').innerHTML=rows.map(({p,i})=>deskRow(p,i,(p[6]||0)+' en stock · seuil '+(p[7]||0),'moveStock','＋ Entrée')).join('')||'<p>Aucune alerte pour cette sélection.</p>'
+}
+$('restockType').onchange=restock
+$('q').addEventListener('keydown',e=>{
+ if(e.key!=='Enter'||e.isComposing||e.repeat||!$('q').value.trim())return
+ e.preventDefault()
+ const code=$('q').value.trim().toLowerCase()
+ const hits=data.map((p,i)=>({p,i})).filter(({p})=>[p[1],infoOf(p)['Code-barres']].some(v=>v&&v.trim().toLowerCase()===code))
+ if(hits.length!==1||document.body.dataset.view!=='sale')return
+ const {p,i}=hits[0]
+ if(p[4]==null||!((p[6]||0)>(cart[i]||0)))return alert('Prix absent ou quantité disponible insuffisante.')
+ change(i,1);$('q').value='';render();$('q').focus()
+})
+
+document.head.insertAdjacentHTML('beforeend',`<style>
+#devicePanel,.deskGrid,.deskSearch,#deviceNav,.deskTools{font:15px/1.45 system-ui,sans-serif}
+#devicePanel{box-sizing:border-box;width:min(680px,96vw);max-height:90dvh;padding:22px;border:0;border-radius:20px;color:#14283f;background:#f4f7fb;overflow-wrap:anywhere}
+#devicePanel::backdrop{background:#081d36aa}
+#devicePanel[open]{display:block}
+#devicePanel [hidden]{display:none!important}
+.deskLine,.deviceChoice,.deviceOptions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.deskHint,#deviceCount,.deskGrid p,.deskRow small,.deviceChoice small{color:#536981;font-size:13px}
+#deviceFind{width:100%;font-size:16px;padding:15px;margin:0 0 14px}
+.deviceChoice{width:100%;margin:5px 0;text-align:left;padding:15px;border-radius:12px;white-space:normal}
+.deviceOptions{margin:14px 0;font-size:14px}
+.deviceOptions label{display:flex;align-items:center;gap:6px}
+.deviceOptions input{width:18px;height:18px;accent-color:#077263}
+.devicePart{display:grid;gap:7px;padding:16px;background:white;border:1px solid #dee6ef;border-radius:14px;margin-top:10px}
+.devicePart .yes{color:#056858}.devicePart .pending{color:#985000}
+.devicePart summary{cursor:pointer;color:#486886}
+.deskSearch,.deskGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+.deskSearch button{text-align:left;background:#142c46;color:white;border:none;border-radius:13px;padding:18px;font-size:15px}
+.deskSearch button+button{background:#08665f}
+.deskSearch button:hover{filter:brightness(1.14)}
+.deskGrid section{background:white;border:1px solid #dfe6ef;border-radius:15px;padding:18px;min-width:0}
+.deskGrid .deskLine>b{font-size:17px}.deskGrid select,.deskGrid button{padding:10px;font-size:13px}
+#restockList,#reviewList{max-height:260px;overflow:auto;margin-top:10px}
+.deskRow{border-top:1px solid #edf1f6;padding:10px 0;font-size:13px;flex-wrap:nowrap}
+.deskRow div{min-width:0;overflow-wrap:anywhere}.deskRow small{display:block}.deskRow button{flex:none;color:#08665f}
+#coverage{margin:12px 0;color:#52667c;font-size:13px}#coverage strong{font-size:18px;color:#14283f}
+#coverage progress{display:block;width:100%;accent-color:#087c70;margin-top:8px;height:10px}
+.deskTools{margin-bottom:10px}.deskTools button:first-child{background:#e3f4ee;color:#075f52;border-color:#c5e4da}
+#catalogWorkspace .filters{display:flex;overflow:auto;flex-wrap:nowrap;padding-bottom:6px;gap:7px}
+#catalogWorkspace .filters button{flex:none;border-radius:24px;white-space:nowrap}
+#reuseDevice{width:100%;margin:6px 0}
+@media(max-width:760px){
+.deskGrid,.deskSearch{grid-template-columns:1fr;gap:9px}
+.deskGrid section,#devicePanel{padding:14px}
+.workspaceNav{grid-template-columns:repeat(2,minmax(0,1fr))}
+#deviceNav{grid-column:1/-1;font-weight:700;font-size:14px}
+.deviceOptions select{width:100%}
+.deskTools button{padding:10px 8px;font-size:13px}
+}
+@media print{#devicePanel,.deskTools,.deskGrid,.deskSearch{display:none!important}}
+</style>`)
 start().finally(()=>$('lpConnect').disabled=false)
