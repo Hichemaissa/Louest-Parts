@@ -519,16 +519,47 @@ function renderSalesSummary(){
  const box=$('saleOverview');if(!box)return;const s=salesStats(dayKey(Date.now()));
  box.innerHTML='<strong>Ventes du jour</strong><div class="saleNumbers"><span>Chiffre d’affaires <b>'+money(s.total)+'</b></span><span>Ventes <b>'+s.count+'</b></span><span>Pièces vendues <b>'+s.units+'</b></span><span>Marge brute pièces (hors main-d’œuvre) <b>'+(s.gross===null?'Prix d’achat à compléter':money(s.gross))+'</b></span></div>';
 }
-$('overview').insertAdjacentHTML('afterend',`<section id="salesPanel"><div id="saleOverview"></div><button id="salesHistory">Historique des ventes</button></section><dialog id="salesDialog"><div class="line"><h2>Historique des ventes</h2><button class="end" onclick="$('salesDialog').close()">Fermer</button></div><label>Jour <input type="date" id="salesDay"></label><button id="allSales">Toutes les dates</button><div id="salesRows"></div><p id="salesTotal"></p></dialog><style>#salesPanel{background:#fff;border:1px solid #e0e5ed;border-radius:13px;padding:16px;margin:12px 0}#saleOverview strong{font-size:19px} .saleNumbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;margin:12px 0} .saleNumbers span{font-size:12px;color:#596b82} .saleNumbers b{display:block;font-size:19px;color:#086556;margin-top:5px}#salesRows article{border-bottom:1px solid #ddd;padding:12px 0}#salesDialog{max-height:90dvh;overflow:auto}#checkout{margin:8px 0}@media print{#salesPanel,#checkout,#salesDialog{display:none!important}}</style>`);
-async function listSales(){
- try{sales=await readSales()}catch{return alert('Historique indisponible.')}
- renderSalesSummary();
- const day=$('salesDay').value,rows=sales.filter(s=>!day||s.day===day);
- $('salesRows').innerHTML=rows.map(s=>'<article><b>'+esc(s.id)+' · '+esc(s.name)+'</b><br><small>'+esc(new Date(s.time).toLocaleString('fr-FR'))+'</small><br>'+s.rows.map(r=>esc(r.name)+' · '+esc(r.ref)+' × '+r.qty+' — '+money(r.price*r.qty)).join('<br>')+'<br><small>Main-d’œuvre '+money(s.labor)+' · Remise '+money(s.discount)+'</small><br><b>Total '+money(s.total)+'</b></article>').join('')||'Aucune vente.';
- $('salesTotal').textContent=rows.length+' vente(s) · Total : '+money(rows.reduce((v,s)=>v+s.total,0));
+$('overview').insertAdjacentHTML('afterend',`<section id="salesPanel"><div id="saleOverview"></div><button id="salesHistory">Historique des ventes</button></section>
+<dialog id="salesDialog"><div class="salesTitle"><div><small>LOUEST PARTS · GESTION COMMERCIALE</small><h2>Historique des ventes</h2><p>Consultez vos transactions et les résultats de la période.</p></div><button class="end" onclick="$('salesDialog').close()">Fermer ✕</button></div>
+<div class="salesFilters"><label>Rechercher<input type="search" id="salesSearch" placeholder="Client, référence, pièce, n° de vente"></label><label>Du<input type="date" id="salesFrom"></label><label>Au<input type="date" id="salesTo"></label></div>
+<div class="salesActions"><button id="todaySales">Aujourd’hui</button><button id="monthSales">Ce mois</button><button id="allSales">Toutes les dates</button><button id="exportSales" class="primary end">Exporter CSV</button></div>
+<div id="salesKPIs" class="salesKPIs"></div>
+<div class="salesTableWrap"><table class="salesTable"><thead><tr><th>Vente</th><th>Date / heure</th><th>Client</th><th>Pièces</th><th>Total (DA)</th><th>Marge pièces (DA)</th><th></th></tr></thead><tbody id="salesRows"></tbody></table></div><p id="salesTotal" role="status"></p></dialog>
+<style>
+#salesPanel{background:#fff;border:1px solid #e0e5ed;border-radius:13px;padding:16px;margin:12px 0}#saleOverview strong{font-size:19px}.saleNumbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;margin:12px 0}.saleNumbers span{font-size:12px;color:#596b82}.saleNumbers b{display:block;font-size:19px;color:#086556;margin-top:5px}#salesDialog{width:min(96vw,1120px);max-height:92dvh;overflow:auto;padding:24px;background:#f7f9fc}.salesTitle{display:flex;align-items:flex-start;gap:12px}.salesTitle small{font-size:11px;font-weight:800;letter-spacing:1px;color:#b94a00}.salesTitle h2{margin-top:6px;font-size:27px}.salesTitle p{margin:6px 0;color:#596b82;font-size:14px}.salesFilters{display:grid;grid-template-columns:minmax(180px,2fr) repeat(2,minmax(130px,1fr));gap:10px}.salesFilters label{min-width:0;margin:12px 0 6px}.salesActions{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 14px}.salesKPIs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}.salesKPIs>div{background:#fff;border:1px solid #dce2ea;border-radius:12px;padding:13px}.salesKPIs small{display:block;font-size:12px}.salesKPIs b{display:block;font-size:21px;color:#183650;margin-top:6px;overflow-wrap:anywhere}.salesTableWrap{overflow:auto;max-height:45dvh;border:1px solid #dce2ea;border-radius:12px;background:#fff}.salesTable{border-collapse:collapse;width:100%;min-width:760px;font-size:14px}.salesTable th{position:sticky;top:0;background:#183650;color:#fff;text-align:left;font-size:12px;padding:13px;white-space:nowrap}.salesTable td{padding:13px;border-bottom:1px solid #e7ebf1;vertical-align:top}.salesTable td:nth-child(5),.salesTable td:nth-child(6){white-space:nowrap;font-weight:bold}.salesTable td button{padding:7px 10px;font-size:12px}.salesDetail td{background:#f0f5fa}.saleLines{width:100%;font-size:13px}.saleLines td{padding:8px;border-bottom:1px solid #dce2ea;white-space:normal!important;font-weight:normal!important}.salesTable tbody tr:nth-child(4n+1){background:#fbfcfe}#salesTotal{font-size:13px;color:#596b82}#checkout{margin:8px 0}@media(max-width:650px){#salesDialog{padding:14px}.salesTitle h2{font-size:22px}.salesFilters{grid-template-columns:repeat(2,minmax(0,1fr))}.salesFilters label:first-child{grid-column:1/-1}.salesKPIs{grid-template-columns:repeat(2,minmax(0,1fr))}.salesKPIs b{font-size:17px}}@media print{#salesPanel,#checkout,#salesDialog{display:none!important}}</style>`);
+let filteredSales=[];
+function filterSalesRecords(records,query,from,to){
+ const words=query.trim().split(/\s+/).map(norm).filter(Boolean);
+ if(from&&to&&from>to)return [];
+ return records.filter(s=>(!from||s.day>=from)&&(!to||s.day<=to)&&words.every(q=>norm([s.id,s.name,...s.rows.flatMap(r=>[r.ref,r.name])].join(' ')).includes(q))).sort((a,b)=>b.time-a.time);
 }
-$('salesHistory').onclick=()=>{if(!ready)return alert('Stockage indisponible.');$('salesDay').value=dayKey(Date.now());$('salesDialog').showModal();listSales()};
-$('salesDay').onchange=listSales;$('allSales').onclick=()=>{$('salesDay').value='';listSales()};
+function grossSale(s){return s.purchase==null?null:s.subtotal-s.discount-s.purchase;}
+function summarizeSales(rows){return {total:rows.reduce((v,s)=>v+s.total,0),count:rows.length,units:rows.reduce((v,s)=>v+s.rows.reduce((a,r)=>a+r.qty,0),0),gross:rows.every(s=>grossSale(s)!==null)?rows.reduce((v,s)=>v+grossSale(s),0):null};}
+function renderSalesHistory(){
+ const from=$('salesFrom').value,to=$('salesTo').value;
+ filteredSales=filterSalesRecords(sales,$('salesSearch').value,from,to);
+ const totals=summarizeSales(filteredSales);
+ $('salesKPIs').innerHTML=[['Chiffre d’affaires',money(totals.total)],['Ventes',totals.count],['Pièces vendues',totals.units],['Marge brute pièces',totals.gross===null?'Incomplète':money(totals.gross)]].map(([k,v])=>'<div><small>'+esc(k)+'</small><b>'+esc(v)+'</b></div>').join('');
+ $('salesRows').innerHTML=filteredSales.map((s,i)=>{
+ const margin=grossSale(s),date=new Date(s.time),quantity=s.rows.reduce((a,r)=>a+r.qty,0);
+ return '<tr><td><b>'+esc(s.id)+'</b></td><td>'+esc(date.toLocaleDateString('fr-FR'))+'<br><small>'+esc(date.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}))+'</small></td><td>'+esc(s.name)+'</td><td>'+quantity+'</td><td>'+money(s.total)+'</td><td>'+(margin===null?'Non disponible':money(margin))+'</td><td><button aria-expanded="false" onclick="toggleSaleDetail('+i+',this)">Détails</button></td></tr><tr class="salesDetail" id="saleDetail'+i+'" hidden><td colspan="7"><table class="saleLines">'+s.rows.map(r=>'<tr><td><b>'+esc(r.ref)+'</b><br>'+esc(r.name)+'</td><td>'+r.qty+' × '+money(r.price)+'</td><td>'+money(r.qty*r.price)+'</td></tr>').join('')+'</table><p><b>Pièces :</b> '+money(s.subtotal)+' · <b>Main-d’œuvre :</b> '+money(s.labor)+' · <b>Remise :</b> '+money(s.discount)+' · <b>Total :</b> '+money(s.total)+'</p></td></tr>';
+ }).join('')||'<tr><td colspan="7" class="empty">Aucune vente pour ces critères.</td></tr>';
+ $('salesTotal').textContent=from&&to&&from>to?'La date de début doit précéder la date de fin.':totals.count+' vente(s) · '+money(totals.total)+' · Marge brute pièces hors main-d’œuvre (prix d’achat requis).';
+ $('exportSales').disabled=!filteredSales.length;
+}
+function toggleSaleDetail(i,btn){const row=$('saleDetail'+i);row.hidden=!row.hidden;btn.setAttribute('aria-expanded',String(!row.hidden));btn.textContent=row.hidden?'Détails':'Masquer'}
+async function listSales(){try{sales=await readSales()}catch{return alert('Historique indisponible.')};renderSalesSummary();renderSalesHistory()}
+function setSalesPeriod(from,to){$('salesFrom').value=from;$('salesTo').value=to;renderSalesHistory()}
+$('salesHistory').onclick=()=>{if(!ready)return alert('Stockage indisponible.');$('salesSearch').value='';$('salesFrom').value=dayKey(Date.now());$('salesTo').value=dayKey(Date.now());$('salesDialog').showModal();listSales()};
+$('salesSearch').oninput=renderSalesHistory;$('salesFrom').onchange=$('salesTo').onchange=renderSalesHistory;
+$('todaySales').onclick=()=>setSalesPeriod(dayKey(Date.now()),dayKey(Date.now()));
+$('monthSales').onclick=()=>setSalesPeriod(dayKey(Date.now()).slice(0,7)+'-01',dayKey(Date.now()));
+$('allSales').onclick=()=>setSalesPeriod('','');
+$('exportSales').onclick=()=>{
+ const cell=x=>{let s=String(x??'');if(typeof x==='string'&&/^[\s]*[=+@-]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'};
+ const lines=[['Vente','Date','Client','Articles','Quantité totale','Sous-total pièces DA','Main-d’œuvre DA','Remise DA','Total vente DA','Marge brute pièces DA'],...filteredSales.map(s=>[s.id,s.day,s.name,s.rows.map(r=>r.ref+' × '+r.qty+' ('+r.name+')').join(' | '),s.rows.reduce((a,r)=>a+r.qty,0),s.subtotal,s.labor,s.discount,s.total,grossSale(s)])].map(r=>r.map(cell).join(';')).join('\n');
+ const url=URL.createObjectURL(new Blob(['\uFEFF'+lines],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='Louest-Parts-ventes-'+dayKey(Date.now())+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
+};
 $('archive').insertAdjacentHTML('afterend','<button id=checkout class="wide dark">Valider la vente · Déduire du stock</button>');
 $('checkout').onclick=async()=>{
  if(busy||!ready)return;
