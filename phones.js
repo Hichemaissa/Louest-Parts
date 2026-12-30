@@ -88,7 +88,7 @@ function rebuild(){
  data=[...mine]
  cart={};for(const [id,n] of items){let i=data.findIndex(p=>key(p)===id);if(i>=0&&data[i][4]!=null)cart[i]=n}
  $('suggestions').replaceChildren(...[...new Set(data.flatMap(p=>[p[1],...p[3].split(',').map(x=>x.trim())]))].map(s=>new Option(s,s)))
- deskRefresh();render();calc()
+ deskRefresh();render();calc();fastRefresh()
 }
 function searchPart(p,term,words){
  const fields=[p[0],p[1],specsText(p),...Object.values(infoOf(p)),cats[p[2]],['','écran afficheur display','port usb fiche dock','batterie battery','chargeur secteur','appareil photo caméra','','tactile digitizer','carte mère','écouteur speaker','micro','flex','cadre','protection','dos cache arrière','accessoire'][p[2]]].map(norm)
@@ -1343,4 +1343,76 @@ async function lpBoot(){
 window.addEventListener('online',()=>lpRetry&&!busy?lpBoot():lpDashboard())
 window.addEventListener('offline',()=>{lpConnection='offline';lpStatus()});
 setInterval(()=>{if(!document.hidden){if(lpRetry&&!busy&&navigator.onLine)lpBoot();else lpDashboard()}},12000);
+// Dashboard lookup stays independent of catalogue filters.
+$('dashboardWorkspace').querySelector('.dashboardHeading').insertAdjacentHTML('afterend',`
+<style>
+#fastParts{background:white;border:1px solid #dce2ea;border-radius:16px;padding:16px;margin-bottom:16px;color:#182b40}
+#fastParts .quickTools{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#fastParts input{flex:3 1 230px;min-width:0}
+#fastParts select{flex:1 1 145px;min-width:0}
+#fastParts button,#fastParts select,#fastParts input{min-height:44px;width:auto;max-width:100%}
+#fastRows button{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;width:100%;background:white;color:#182b40;border-top:1px solid #e5ebef;border-radius:0;padding:12px 6px;overflow-wrap:anywhere}
+#fastRows button:hover,#fastRows button:focus-visible{background:#eef9f6}
+#fastRows small{display:block;margin-top:4px;font-weight:400}
+#fastRows span:last-child{text-align:right;flex-shrink:0;max-width:45%}
+#fastCount:not(:empty){display:block;padding:12px 0;color:#53657a}
+</style>
+<div id="fastParts" role="search">
+<label for="fastQuery"><b>Recherche rapide du stock</b></label>
+<div class="quickTools"><input id="fastQuery" type="search" dir="auto" autocomplete="off" placeholder="Modèle, pièce, référence, code-barres…">
+<select id="fastStatus" aria-label="Disponibilité du stock"><option value="">Tout le stock</option><option value="in">En stock</option><option value="low">Stock faible</option><option value="out">Rupture</option></select>
+<button type="button" id="fastReset">Effacer</button></div>
+<small role="status" id="fastCount"></small><div id="fastRows"></div><button type="button" hidden id="fastMore">Voir plus</button>
+</div>`)
+const fastAliases={'شاشة':'ecran','شاشه':'ecran','بطارية':'batterie','بطاريه':'batterie','باطري':'batterie','شاحن':'chargeur','كاميرا':'camera','كامرا':'camera','خلفية':'arriere','أمامية':'avant','امامية':'avant','سيلفي':'avant','selfie':'avant','سامسونج':'samsung','سامسونغ':'samsung','ايفون':'iphone','آيفون':'iphone','كابل':'cable','ميكروفون':'micro','شاسي':'chassis','كوك':'coque'}
+function fastMatches(raw,status){
+ const term=norm(raw)
+ const words=raw.split(/\s+/).map(norm).filter(Boolean).map(w=>Object.hasOwn(fastAliases,w)?fastAliases[w]:w)
+ const hits=[]
+ data.forEach((p,i)=>{
+  const n=p[6]||0
+  if(status==='out'&&n||status==='in'&&!n||status==='low'&&(!n||n>p[7]))return
+  const exact=term&&[p[1],infoOf(p)['Code-barres']].some(v=>v&&norm(String(v))===term)
+  const hit=exact?{rank:10,models:[p[3].split(',')[0]]}:searchPart(p,term,words)
+  if(hit)hits.push({i,p,n,...hit})
+ })
+ return hits.sort((a,b)=>b.rank-a.rank||Number(!a.n)-Number(!b.n))
+}
+let fastLimit=6,fastTimer
+function fastRefresh(){
+ clearTimeout(fastTimer)
+ const raw=$('fastQuery').value.trim(),status=$('fastStatus').value
+ const rows=$('fastRows'),count=$('fastCount')
+ rows.replaceChildren();count.textContent='';$('fastMore').hidden=true
+ if(!raw&&!status)return
+ if(!ready){count.textContent='Stock indisponible ou en cours de chargement.';return}
+ const hits=fastMatches(raw,status)
+ count.textContent=hits.length?hits.length+' résultat(s) · Sélectionnez une pièce pour ouvrir sa fiche':'Aucun résultat. Vérifiez la recherche ou la disponibilité.'
+ for(const {i,p,n,models} of hits.slice(0,fastLimit)){
+  const row=document.createElement('button')
+  row.type='button'
+  row.innerHTML='<span>'+esc(p[0])+'<small>'+esc(p[1])+' · '+esc(models[0]||cats[p[2]])+'</small></span><span>'+(p[4]==null?'Prix à saisir':money(p[4]))+'<small style="color:'+(!n?'#b33526':n<=p[7]?'#995400':'#086556')+'">'+(!n?'Rupture':(n<=p[7]?'Stock faible · ':'En stock · ')+n)+'</small></span>'
+  row.onclick=()=>{if(data[i]===p)edit(i);else fastRefresh()}
+  rows.append(row)
+ }
+ $('fastMore').hidden=hits.length<=fastLimit
+}
+$('fastQuery').oninput=()=>{clearTimeout(fastTimer);fastLimit=6;fastTimer=setTimeout(fastRefresh,100)}
+$('fastStatus').onchange=()=>{fastLimit=6;fastRefresh()}
+$('fastMore').onclick=()=>{fastLimit+=12;fastRefresh()}
+$('fastReset').onclick=()=>{$('fastQuery').value=$('fastStatus').value='';fastLimit=6;fastRefresh();$('fastQuery').focus()}
+$('fastParts').onkeydown=e=>{
+ const q=$('fastQuery'),rows=$('fastRows')
+ if(e.key==='Escape')$('fastReset').click()
+ if(e.target===q&&['Enter','ArrowDown'].includes(e.key)){
+  e.preventDefault();fastRefresh()
+  if(e.key==='ArrowDown')rows.firstElementChild?.focus()
+  else if(rows.childElementCount===1)rows.firstElementChild.click()
+  else rows.firstElementChild?.focus()
+ }else if(rows.contains(e.target)&&['ArrowDown','ArrowUp'].includes(e.key)){
+  e.preventDefault()
+  if(e.key==='ArrowUp')(e.target.previousElementSibling||q).focus()
+  else e.target.nextElementSibling?.focus()
+ }
+}
 lpBoot().finally(()=>$('lpConnect').disabled=false)
