@@ -183,7 +183,7 @@ $('editor').innerHTML=`
 <datalist id=brands></datalist>
 <label>Référence unique *<div class=line><input id=code maxlength=55 required placeholder="Ex. BAT-A36"><button id=makeRef type=button>Auto</button></div></label>
 <small id=refHint>Utilisez la référence de la pièce ou générez un code interne.</small>
-<label>Désignation *<input required id=part maxlength=90 placeholder="Proposée automatiquement, modifiable"></label>
+<div id="phoneWarning" role="alert" hidden style="color:#922b14;background:#fff2e7;padding:10px;border-radius:8px"></div><button type="button" id="applyPhoneRef" hidden style="width:100%;color:#06594c;background:#def6ed;white-space:normal;margin:6px 0"></button><label>Désignation (nom de la pièce) *<input required id=part maxlength=90 placeholder="Proposée automatiquement, modifiable"></label>
 <label>Modèles de téléphones compatibles (facultatif)<input id=models maxlength=2000></label><div id=checks></div>
 <div class=dzgrid><label>Prix d’achat (DA)<input type=number min=0 max=999999999 id=buy></label><label>Prix de vente (DA) *<input required type=number min=0 max=999999999 id=cost></label></div>
 <p id=gain class=muted></p>
@@ -213,10 +213,45 @@ function suggestTitle(){
  const id=selectedType(),code=$('code').value.trim()
  const attrs=detailsForEditor().details
 
- const name=[singular[id],$('spec0').value.trim(),modelList()[0],attrs.Technologie,attrs.Position,attrs['Référence fabricant']||code].filter(Boolean).join(' ')
+ const name=[singular[id],$('spec0').value.trim(),modelList().find(m=>!partAsModel(m)),attrs.Technologie,attrs.Position,attrs['Référence fabricant']||code].filter(Boolean).join(' ')
  $('part').value=code?name.slice(0,90):''
 }
+const a36Model='Samsung Galaxy A36 5G (SM-A366B)'
+const phoneRefs=new Map([
+ ['gh9619121a',[5,'Caméra principale Samsung Galaxy A36 5G 50 MP',[a36Model],{Position:'Arrière','Résolution (MP)':'50'}]],
+ ['gh9619348a',[2,'Carte de charge Samsung Galaxy A36 5G USB-C',[a36Model],{Connectique:'USB-C',Montage:'Carte de charge'}]],
+ ['gh8236843a',[3,'Batterie Samsung Galaxy A36 / A56 5G',[a36Model,'Samsung Galaxy A56 5G (SM-A566B)'],{'Capacité (mAh)':'5000'}]],
+ ['gh8236841a',[1,'Écran Samsung Galaxy A36 5G Super AMOLED',[a36Model],{Technologie:'Super AMOLED',Montage:'Avec châssis',Couleur:'Noir','Taille (pouces)':'6.7'}]]
+])
+const knownPhoneRef=()=>phoneRefs.get(norm($('code').value))
+function partAsModel(m,ignoreCode=false){
+ const s=m.normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim()
+ return /\b(camera|batteries?|ecrans?|afficheur|display|screen|battery|connecteurs?|chargeurs?|coques?|chassis|nappes?|vitres?|microphones?|haut.parleur|carte (de charge|mere)|lcd|amoled|oled|charging port)\b|كاميرا|بطارية|شاشة|شاحن|^GH\d{2}-?\d{5}[A-Z]$/i.test(s)||!!(!ignoreCode&&norm(m)&&norm(m)===norm($('code').value))
+}
+function checkPhoneFields(){
+ const ref=knownPhoneRef(),wrong=ref&&selectedType()!==ref[0]
+ const bad=modelList().some(partAsModel)
+ const msg=wrong?'Cette référence appartient à la famille « '+cats[ref[0]]+' ».':bad?'Retirez le nom de la pièce. Saisissez uniquement les téléphones compatibles.':''
+ $('phoneWarning').textContent=msg
+ $('phoneWarning').hidden=!msg
+ $('applyPhoneRef').hidden=!ref
+ if(ref)$('applyPhoneRef').textContent=(wrong||bad?'Corriger':'Remplir')+' · '+ref[1]
+ return !msg
+}
+$('applyPhoneRef').onclick=()=>{
+ const ref=knownPhoneRef()
+ if(!ref)return
+ if(editing&&!confirm('Remplacer famille, marque, désignation et modèles par la fiche Samsung ? Les prix et le stock seront conservés.'))return
+ $('category').value=String(ref[0]);generatedCode=false;autoTitle=false
+ $('models').value=ref[2].join(', ')
+ confirmedModels=new Set(ref[2].filter(m=>confirmedModels.has(m)))
+ drawSpecs()
+ visibleFields.forEach((f,i)=>{const k=titleOf(f);if(Object.hasOwn(ref[3],k))$('spec'+i).value=ref[3][k]})
+ $('spec0').value='Samsung';$('part').value=ref[1]
+ drawChecks();checkRef()
+}
 function checkRef(){
+ checkPhoneFields()
  const code=norm($('code').value)
  const used=code&&mine.some(p=>p!==editing&&key(p)===code)
  $('refHint').textContent=used?'Référence existante. Ouvrez la fiche et choisissez Entrée pour réapprovisionner.':'Utilisez la référence de la pièce ou générez un code interne.'
@@ -236,7 +271,7 @@ $('code').oninput=()=>{generatedCode=false;checkRef()}
 $('spec0').oninput=$('specs').oninput=suggestTitle
 
 $('category').innerHTML=cats.slice(1).map((c,i)=>'<option value="'+(i+1)+'">'+c+'</option>').join('')
-$('category').onchange=()=>{drawSpecs();if(generatedCode)$('makeRef').click()}
+$('category').onchange=()=>{drawSpecs();checkPhoneFields();if(generatedCode)$('makeRef').click()}
 
 
 
@@ -289,6 +324,7 @@ async function save(next,sale){
 }
 $('editor').onsubmit=e=>{
  e.preventDefault()
+ if(!checkPhoneFields()){ $('phoneWarning').scrollIntoView({block:'center'});return }
  let p=fields.map(f=>$(f).value.trim());p[2]=+p[2];p[4]=+p[4];p[5]=$('buy').value?+$('buy').value:null
  if(!editing&&$('initial').value.trim()==='')return alert('Indiquez la quantité réelle en stock.');
  p[6]=editing?.[6]??+$('initial').value;p[7]=+$('threshold').value
@@ -450,9 +486,10 @@ function drawSpecs(){
  visibleFields.forEach((f,i)=>$('spec'+i).value=draft[titleOf(f)]||'')
  suggestTitle()
 }
-function modelList(){return [...new Set($('models').value.split(',').map(t=>t.trim()).filter(Boolean))]}
+function modelList(){return [...new Set($('models').value.split(/[,،;؛]/).map(t=>t.trim()).filter(Boolean))]}
 function drawChecks(){
- const models=modelList()
+ checkPhoneFields()
+ const models=modelList().filter(m=>!partAsModel(m))
  $('checks').innerHTML=models.length?'<small>Cochez uniquement les modèles vérifiés par test ou fiche constructeur.</small>'+models.map((m,i)=>'<label><input type=checkbox id=verified'+i+' '+(confirmedModels.has(m)?'checked':'')+'> '+esc(m)+'</label>').join(''):''
  models.forEach((m,i)=>$('verified'+i).onchange=e=>e.target.checked?confirmedModels.add(m):confirmedModels.delete(m))
 }
@@ -470,7 +507,7 @@ function specsText(p){
  return Object.entries(infoOf(p)).map(([k,v])=>k+' : '+v).join(' · ')
 }
 $('models').required=false
-$('models').placeholder='Facultatif · ex. Galaxy A36 5G, SM-A366B'
+$('models').placeholder='Facultatif · ex. Galaxy A36 5G (SM-A366B)'
 
 
 $('models').oninput=()=>{drawChecks();suggestTitle()}
@@ -894,7 +931,7 @@ function deviceIndex(parts){
   const seen=new Set()
   for(const raw of p[3].split(',')){
    const model=raw.trim(),k=deviceKey(model)
-   if(!k||seen.has(k))continue
+   if(!k||seen.has(k)||partAsModel(model,true))continue
    seen.add(k)
    if(!map.has(k))map.set(k,{model,links:[]})
    map.get(k).links.push({i,verified:!!p[10]?.checked?.includes(model)})
