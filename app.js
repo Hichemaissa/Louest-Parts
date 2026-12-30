@@ -130,7 +130,7 @@ function quickSale(i){
  if(!(p[6]>0))return alert(stockError(p,1));
  const entries=Object.entries(cart);
  if(entries.length&&(entries.length!==1||Number(entries[0][0])!==i||entries[0][1]!==1)&&!confirm('Remplacer le devis actuel par une vente de 1 × '+p[1]+' ?'))return;
- reset();cart[i]=1;calc();$('quote').scrollIntoView({behavior:'smooth'});$('checkout').focus({preventScroll:true});
+ reset();cart[i]=1;calc();openView('sale');$('quote').scrollIntoView({behavior:'smooth'});$('checkout').focus({preventScroll:true});
 }
 function renderMargin(valid,total){
  let box=$('privateMargin')
@@ -550,7 +550,7 @@ function renderSalesHistory(){
 function toggleSaleDetail(i,btn){const row=$('saleDetail'+i);row.hidden=!row.hidden;btn.setAttribute('aria-expanded',String(!row.hidden));btn.textContent=row.hidden?'Détails':'Masquer'}
 async function listSales(){try{sales=await readSales()}catch{return alert('Historique indisponible.')};renderSalesSummary();renderSalesHistory()}
 function setSalesPeriod(from,to){$('salesFrom').value=from;$('salesTo').value=to;renderSalesHistory()}
-$('salesHistory').onclick=()=>{if(!ready)return alert('Stockage indisponible.');$('salesSearch').value='';$('salesFrom').value=dayKey(Date.now());$('salesTo').value=dayKey(Date.now());$('salesDialog').showModal();listSales()};
+$('salesHistory').onclick=()=>openView('history');
 $('salesSearch').oninput=renderSalesHistory;$('salesFrom').onchange=$('salesTo').onchange=renderSalesHistory;
 $('todaySales').onclick=()=>setSalesPeriod(dayKey(Date.now()),dayKey(Date.now()));
 $('monthSales').onclick=()=>setSalesPeriod(dayKey(Date.now()).slice(0,7)+'-01',dayKey(Date.now()));
@@ -611,4 +611,64 @@ $('initialiseForm').onsubmit=async e=>{
  }catch(e){alert(e.message||'Initialisation impossible.')}finally{movingBusy=false;}
 };
 window.addEventListener('focus',()=>{if(ready)readSales().then(x=>{sales=x;renderSalesSummary()}).catch(()=>{})});
+// Workspaces keep the same catalogue, basket and local IndexedDB data.
+const workspace=document.querySelector('main'), catalogue=workspace.querySelector('section');
+workspace.id='appWorkspace';catalogue.id='catalogWorkspace';
+const header=document.querySelector('header');
+header.insertAdjacentHTML('beforeend',`<div class="workspaceNav"><button data-view="dashboard" aria-current="page" onclick="openView('dashboard')">▦ Tableau de bord</button><button data-view="stock" onclick="openView('stock')">▤ Gestion du stock</button><button data-view="sale" onclick="openView('sale')">＋ Vente / Devis</button><button data-view="history" onclick="openView('history')">◷ Historique</button></div>`);
+header.querySelector('button.primary').onclick=()=>{openView('stock');edit()};
+header.querySelector('nav button:last-child').onclick=()=>{openView('sale');$('quote').scrollIntoView({behavior:'smooth'})};
+workspace.insertAdjacentHTML('beforebegin',`<section id="dashboardWorkspace"><div class="dashboardHeading"><div><small>LOUEST PARTS · GESTION COMMERCIALE</small><h1>Tableau de bord</h1><p>Vue d’ensemble de votre activité et du stock.</p></div><button class="primary" onclick="openView('sale')">＋ Nouvelle vente</button></div><div id="dashboardGrid"></div><div class="dashboardShortcuts"><button onclick="openView('stock')"><b>Gestion du stock</b><small>Pièces, entrées, sorties et alertes</small></button><button onclick="openView('sale')"><b>Ventes et devis</b><small>Rechercher, préparer et valider</small></button><button onclick="openView('history')"><b>Historique des ventes</b><small>Transactions, recherche et export CSV</small></button></div></section>`);
+$('dashboardGrid').append($('overview'),$('salesPanel'));
+const oldHistory=$('salesDialog'),historyPage=document.createElement('section');historyPage.id='salesDialog';historyPage.className='historyWorkspace';
+while(oldHistory.firstChild)historyPage.append(oldHistory.firstChild);
+oldHistory.replaceWith(historyPage);
+historyPage.querySelector('.salesTitle button').textContent='Retour au tableau de bord';historyPage.querySelector('.salesTitle button').onclick=()=>openView('dashboard');
+const catalogTitle=catalogue.querySelector('h1'),catalogIntro=catalogue.querySelector('.muted');
+let historyStarted=false;
+function openView(view){
+ if(!['dashboard','stock','sale','history'].includes(view))view='dashboard';
+ document.body.dataset.view=view;
+ document.querySelectorAll('.workspaceNav button').forEach(b=>{if(b.dataset.view===view)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+ catalogTitle.textContent=view==='sale'?'Nouvelle vente / Devis':'Gestion du stock';
+ catalogIntro.textContent=view==='sale'?'Recherchez une pièce, ajoutez-la au devis, puis confirmez la vente.':'Gérez les pièces, leur compatibilité et les quantités disponibles.';
+ if(view==='history'&&ready){
+  if(!historyStarted){$('salesSearch').value='';$('salesFrom').value=dayKey(Date.now());$('salesTo').value=dayKey(Date.now());historyStarted=true;}
+  listSales()
+ }
+ window.scrollTo({top:0,behavior:'instant'});
+}
+document.head.insertAdjacentHTML('beforeend',`<style>
+body[data-view] header nav{max-width:1310px;padding:0 4%}
+.workspaceNav{display:flex;gap:7px;max-width:1310px;margin:0 auto;padding:0 4% 14px;overflow-x:auto;scrollbar-width:thin}
+.workspaceNav button{background:transparent!important;border:1px solid #3b4c61!important;color:#e5edf5!important;white-space:nowrap;font-size:14px;padding:11px 15px}
+.workspaceNav button[aria-current=page]{background:#ff7932!important;color:#182537!important;border-color:#ff7932!important}
+#dashboardWorkspace,.historyWorkspace{max-width:1310px;margin:0 auto;padding:30px 4% 60px}
+.dashboardHeading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px}
+.dashboardHeading small{color:#b94a00;font-size:11px;font-weight:800;letter-spacing:1px}
+.dashboardHeading h1{margin:9px 0}
+.dashboardHeading p{margin:0;color:#596b82}
+.dashboardHeading button{white-space:nowrap}
+#dashboardGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+#dashboardGrid #overview,#dashboardGrid #salesPanel{margin:0;min-width:0;padding:20px;height:100%;box-shadow:0 5px 20px #162d3808}
+#dashboardGrid #overview div{margin-top:16px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#dashboardGrid #overview div span{color:#e6eef6;font-size:13px}
+#dashboardGrid #overview div b{display:block;font-size:25px}
+#dashboardGrid #overview details{margin-top:14px}
+.dashboardShortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:18px}
+.dashboardShortcuts button{text-align:left;background:#fff;border:1px solid #dce2ea;padding:18px;border-radius:14px;min-height:90px}
+.dashboardShortcuts b{display:block;font-size:18px;margin-bottom:6px}
+.dashboardShortcuts small{display:block;font-weight:400}
+body:not([data-view=dashboard]) #dashboardWorkspace,body:not([data-view=history]) .historyWorkspace,body[data-view=dashboard] #appWorkspace,body[data-view=history] #appWorkspace{display:none!important}
+body[data-view=stock] #appWorkspace{grid-template-columns:minmax(0,1fr)}
+body[data-view=stock] #quote,body[data-view=stock] #results .add{display:none!important}
+body[data-view=sale] #catalogWorkspace>.tools,body[data-view=sale] #results .edit,body[data-view=sale] #results .stockActions button,body[data-view=sale] #history,body[data-view=sale] #initialiseStock{display:none!important}
+body[data-view=sale] #results .stockActions{font-size:13px}
+.historyWorkspace#salesDialog{position:static;width:100%;max-height:none;overflow:visible;padding:28px 4% 60px;border:none;background:transparent;box-shadow:none}
+.historyWorkspace .salesTableWrap{max-height:none}
+body.review #dashboardWorkspace,body.review .historyWorkspace{display:none!important}
+@media(max-width:760px){#dashboardGrid,.dashboardShortcuts{grid-template-columns:1fr}.workspaceNav{padding-bottom:10px}.workspaceNav button{padding:9px 10px;font-size:13px}.dashboardHeading{align-items:flex-start;flex-wrap:wrap}.dashboardHeading h1{font-size:26px}.dashboardHeading button{white-space:normal}.historyWorkspace#salesDialog{padding:18px 4% 40px}}
+@media print{#dashboardWorkspace,.historyWorkspace,.workspaceNav{display:none!important}}
+</style>`);
+openView('dashboard');
 start()
