@@ -358,24 +358,53 @@ function stockLine(p,i){
  return '<div class=stockActions><strong style="color:'+(!n?'#b33526':n<=p[7]?'#995400':'#086556')+'">'+(!n?'Rupture · 0':(n<=p[7]?'Stock faible · ':'En stock · ')+n)+'</strong><button onclick="moveStock('+i+',1)">Entrée</button><button '+(!n?'disabled':'')+' onclick="moveStock('+i+',-1)">Sortie</button><button class="primary" '+(!n?'disabled':'')+' onclick="quickSale('+i+')">Vendre</button></div>'
 }
 let moving,sign
+function stockQuantity(p){
+ const n=Number(p?.[6]??0);
+ if(!Number.isSafeInteger(n)||n<0||n>999999999)throw Error('Quantité enregistrée invalide : '+(p?.[1]||''));
+ return n;
+}
+function applyMovement(parts,ref,delta,note,now){
+ if(!Number.isSafeInteger(delta)||!delta)throw Error('Saisissez une quantité entière supérieure à zéro.');
+ const i=parts.findIndex(p=>key(p)===ref);
+ if(i<0)throw Error('Cette référence est introuvable. Rechargez la page.');
+ const old=parts[i],balance=stockQuantity(old)+delta;
+ if(!Number.isSafeInteger(balance)||balance<0||balance>999999999)throw Error('Quantité incorrecte. Disponible : '+stockQuantity(old));
+ const p=old.slice();p[6]=balance;
+ if(p[7]==null)p[7]=0;
+ if(p[8]!=null&&!Array.isArray(p[8]))throw Error('Historique invalide. Exportez une sauvegarde avant toute modification.');
+ p[8]=[...(p[8]||[]),[now,delta,note]];
+ if(!validStock(p))throw Error('La quantité ou le journal de stock existant est invalide.');
+ const next=parts.slice();next[i]=p;return {next,balance,ref:old[1]};
+}
 function moveStock(i,d){
- moving=data[i];sign=d
- const n=moving[6]??0
+ const item=data[i];if(!ready||!item)return alert('Stock indisponible.');
+ moving=key(item);sign=d;
+ let n;try{n=stockQuantity(item)}catch(e){return alert(e.message)}
  $('direction').textContent=d>0?'Entrée en stock':'Sortie de stock'
- $('balance').textContent=moving[1]+' · '+moving[0]+' · Disponible : '+n
+ $('balance').textContent=item[1]+' · '+item[0]+' · Disponible : '+n
  $('units').max=d>0?999999999-n:n
  $('units').value=1;$('reason').value=''
- $('journal').innerHTML=[...(moving[8]||[])].reverse().map(([date,delta,note])=>'<div>'+new Date(date).toLocaleString('fr-FR')+' · <b>'+(delta>0?'+':'')+delta+'</b> '+esc(note)+'</div>').join('')||'Aucun mouvement.'
+ $('journal').innerHTML=[...(Array.isArray(item[8])?item[8]:[])].reverse().map(([date,delta,note])=>'<div>'+new Date(date).toLocaleString('fr-FR')+' · <b>'+(delta>0?'+':'')+delta+'</b> '+esc(note)+'</div>').join('')||'Aucun mouvement.'
  $('movement').showModal()
 }
-$('moveForm').onsubmit=e=>{
- e.preventDefault()
- const delta=sign*Number($('units').value),p=moving.slice()
- if(!mine.includes(moving)||!Number.isInteger(delta)||!delta)return
- p[5]??=null;p[6]=(p[6]??0)+delta;p[7]??=0
- p[8]=[...(p[8]||[]),[Date.now(),delta,$('reason').value.trim()]]
- if(!valid(p))return alert('Quantité incorrecte.')
- save(mine.map(old=>old===moving?p:old))
+let movingBusy=false;
+$('moveForm').onsubmit=async e=>{
+ e.preventDefault();
+ if(movingBusy||busy)return;
+ movingBusy=true;
+ const btn=$('moveForm').querySelector('button.primary');btn.disabled=true;
+ try{
+  if(!ready)throw Error('Stockage indisponible.');
+  const latest=await storage();
+  if(!Array.isArray(latest))throw Error('Stockage indisponible.');
+  if(JSON.stringify(latest)!==JSON.stringify(mine)){mine=latest;rebuild()}
+  const delta=sign*Number($('units').value);
+  const result=applyMovement(mine,moving,delta,$('reason').value.trim()||(delta>0?'Entrée stock':'Sortie stock'),Date.now());
+  if(await save(result.next)){
+   $('feedback').textContent='Mouvement enregistré : '+result.ref+' — Disponible : '+result.balance;
+   alert('Mouvement enregistré : '+result.ref+' — Disponible : '+result.balance);
+  }
+ }catch(err){alert(err.message||'Enregistrement impossible.')}finally{btn.disabled=false;movingBusy=false;}
 }
 
 const specs={
@@ -506,7 +535,7 @@ $('checkout').onclick=async()=>{
  // Refresh the stock before validation; IndexedDB still protects the atomic write from races.
  try{
   const latest=await storage();
-  if(!Array.isArray(latest)||!latest.every(valid))throw Error('Stock indisponible.');
+  if(!Array.isArray(latest))throw Error('Stock indisponible.');
   if(JSON.stringify(latest)!==JSON.stringify(mine)){mine=latest;rebuild();$('checkout').disabled=false;return alert('Le stock a changé. Vérifiez les quantités actualisées et confirmez à nouveau.')}
  }catch(e){$('checkout').disabled=false;return alert('Impossible de relire le stock. Rechargez la page.')}
  const now=Date.now(),id='V-'+now+'-'+Math.random().toString(36).slice(2,8);
