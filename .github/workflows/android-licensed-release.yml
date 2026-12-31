@@ -1,0 +1,72 @@
+name: Publish Louest Parts Licensed Android
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/android-licensed-release.yml'
+permissions:
+  contents: write
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test shared license rules
+        run: node trial/license.test.cjs
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Prepare local Android app and native licence bridge
+        run: |
+          mkdir -p mobile/www
+          cp index.html phones.js lp-192.png mobile/www/
+          node trial/android/prepare.cjs mobile/www/phones.js
+          cd mobile
+          npm init -y
+          npm install --save-exact @capacitor/core@7.6.11 @capacitor/cli@7.6.11 @capacitor/android@7.6.11
+          npm audit --json || true
+          npx cap init "Louest Parts Local" com.louest.parts.local --web-dir www
+          node -e 'const fs=require("fs");let c=JSON.parse(fs.readFileSync("capacitor.config.json","utf8"));c.android={...(c.android||{}),adjustMarginsForEdgeToEdge:"auto",backgroundColor:"#101f32",webContentsDebuggingEnabled:false};fs.writeFileSync("capacitor.config.json",JSON.stringify(c,null,2))'
+          npx cap add android
+          mkdir -p android/app/src/main/java/com/louest/parts/local
+          cp ../trial/android/LocalLicensePlugin.java ../trial/android/MainActivity.java android/app/src/main/java/com/louest/parts/local/
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("android/app/src/main/AndroidManifest.xml")
+          s=p.read_text().replace('android:allowBackup="true"','android:allowBackup="false"')
+          p.write_text(s)
+          PY
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - name: Verify APK signature and package
+        run: |
+          APK=mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" | grep "package: name='com.louest.parts.local'"
+          cp "$APK" Louest-Parts-Licensed-Android.apk
+          sha256sum Louest-Parts-Licensed-Android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Louest-Parts-Local-Licensed-Android
+          path: Louest-Parts-Licensed-Android.apk
+          if-no-files-found: error
+      - name: Publish separate licensed APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag=louest-parts-android-licensed-v1.0.0
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" Louest-Parts-Licensed-Android.apk --clobber
+          else
+            gh release create "$tag" Louest-Parts-Licensed-Android.apk --target "$GITHUB_SHA" --title "Louest Parts Android — Licence permanente" --notes "Édition locale Android. Activation signée liée au téléphone obligatoire; licence permanente sans date d'expiration disponible auprès de Louest Tech. APK signé avec la clé de débogage pour installation directe, pas pour Google Play. Identité de signature distincte possible des installations précédentes : sauvegardez vos données avant tout remplacement. Aucun changement Windows ou Supabase." --latest=false
+          fi
