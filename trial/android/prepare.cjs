@@ -13,13 +13,6 @@ const a=s.indexOf('function quoteRead(){'),b=s.indexOf('function importPlan(',a)
 s=s.slice(0,a)+`function quoteRead(){return trialQuotes.slice()}
 async function quoteWrite(rows){if(!Array.isArray(rows)||!rows.every(validQuote))throw Error('Devis invalides');await nativePlugin.quotesWrite({quotes:rows});trialQuotes=rows.slice()}
 `+s.slice(b);
-patch('try{quoteWrite(mergeRecords(quoteRead(),plan.quotes))}','try{await quoteWrite(mergeRecords(quoteRead(),plan.quotes))}');
-hp('row.children[3].onclick=()=>{','row.children[3].onclick=async()=>{');
-hp('try{quoteWrite(read().filter(x=>x.id!==q.id));list()}','try{await quoteWrite(read().filter(x=>x.id!==q.id));list()}');
-hp("$('archive').onclick=()=>{","$('archive').onclick=async()=>{");
-hp('try{quoteWrite([q,...read()])}','try{await quoteWrite([q,...read()])}');
-hp("migrate.onclick=()=>{","migrate.onclick=async()=>{");
-hp("quoteWrite(mergeRecords(quoteRead(),old));list();","await quoteWrite(mergeRecords(quoteRead(),old));list();");
 hp("if(window.lpTrial)return;","if(window.Capacitor?.isNativePlatform?.()){document.documentElement.classList.add('lp-native');return}");
 // Do not leave the unused Cloud login visible even if main logic fails.
 h=h.replace('</html>','<style>#lpBar{display:none!important}</style></html>');

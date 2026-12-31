@@ -27,9 +27,11 @@ jobs:
           node trial/prepare.cjs desktop/phones.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Location desktop
-          '{"name":"louest-parts-local","version":"1.1.0","main":"main.cjs","description":"Louest Parts local edition","author":"Louest Tech"}' | Set-Content -Encoding utf8 package.json
-          npm install --save-dev electron@35 electron-builder@26
+          '{"name":"louest-parts-local","version":"1.1.1","main":"main.cjs","description":"Louest Parts local edition","author":"Louest Tech"}' | Set-Content -Encoding utf8 package.json
+          npm install --save-dev --save-exact electron@45.8.3 electron-builder@26.18.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm audit --json
+          $global:LASTEXITCODE=0
       - name: Smoke test first launch, stock and expiry
         shell: pwsh
         working-directory: desktop
@@ -48,6 +50,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: Louest-Parts-Local-Licensed-Windows-1.1.0
+          name: Louest-Parts-Local-Licensed-Windows-1.1.1
           path: desktop/dist/*.exe
           if-no-files-found: error

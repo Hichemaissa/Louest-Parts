@@ -14,7 +14,7 @@
 <details id=records><summary>Historique des devis</summary><input class=wide id=findQuote placeholder="Client, date ou numéro" aria-label="Chercher un devis"><div id=entries></div></details><small id=feedback role=status></small><p><small>Les devis restent sur cet appareil, séparés par compte. Exportez régulièrement une sauvegarde complète. Les prix sont en dinars algériens (DA).</small></p></aside></main>
 <dialog id=modal><form id=editor><div class=line><h2 id=heading></h2><button type=button class=end onclick="modal.close()">✕</button></div>
 <label>Désignation<input required id=part maxlength=90 pattern=".*\S.*"></label><label>Référence interne unique<input required id=code maxlength=55 pattern=".*\S.*"></label><label>Catégorie<select id=category></select></label><label>Modèles associés (séparés par des virgules)<input required id=models placeholder="Marque et modèle exacts" pattern=".*\S.*"></label><div class=line><label>Prix d’achat (DA)<input type=number min=0 max=999999999 id=buy></label><label>Majoration (%)<input type=number min=0 max=10000 step=any id=rate></label></div><label>Prix de vente (DA)<input required type=number min=0 max=999999999 id=cost></label><p id=gain class=muted></p><button class="primary wide">Enregistrer</button><button id=remove type=button class="wide edit">Supprimer cette pièce</button></form></dialog>
-<script src="./phones.js?v=cloudprices1"></script><script>
+<script src="./phones.js?v=cloudquotes1"></script><script>
 if(location.hash==='#tariffOpen' && typeof openView==='function'){
  openView('stock')
  requestAnimationFrame(()=>document.getElementById('tariffOpen')?.scrollIntoView({block:'center'}))
@@ -37,9 +37,9 @@ function list(){
  const row=document.createElement('div')
  row.innerHTML=esc(title)+'<br><b>'+esc(q.total)+'</b> <button>Voir</button> <button>Supprimer</button>'
  row.children[2].onclick=()=>show(q)
- row.children[3].onclick=()=>{
+ row.children[3].onclick=async()=>{
  if(!confirm('Supprimer le devis '+q.id+' ?'))return
- try{quoteWrite(read().filter(x=>x.id!==q.id));list()}catch{alert('Suppression impossible.')}
+ try{await quoteWrite(read().filter(x=>x.id!==q.id));list()}catch{alert('Suppression impossible.')}
  }
  box.append(row)
  }
@@ -54,22 +54,21 @@ function show(q){
  r.children[1].onclick=()=>print()
  r.hidden=false;document.body.classList.add('review');scrollTo(0,0)
 }
-$('archive').onclick=()=>{
+$('archive').onclick=async()=>{
  calc()
  if(data===demo)return alert('Les devis de démonstration ne sont pas enregistrés.')
  if($('printbtn').disabled)return alert('Ajoutez une pièce et vérifiez les montants.')
  const q={id:'D-'+uid(),date:new Date().toLocaleDateString('fr-FR'),name:$('client').value.trim()||'Comptoir',rows:Object.entries(cart).map(([i,n])=>[data[i][0],data[i][1],n,data[i][4]]),sub:$('sub').textContent,total:$('sum').textContent,labor:$('labor').value,discount:$('discount').value}
- try{quoteWrite([q,...read()])}catch{return alert('Stockage indisponible ou plein. Imprimez en PDF.')}
+ try{await quoteWrite([q,...read()])}catch{return alert('Stockage indisponible ou plein. Imprimez en PDF.')}
  $('findQuote').value='';$('records').open=true;list();show(q)
 }
 $('records').ontoggle=$('findQuote').oninput=list
+window.addEventListener('lpquotes',()=>{if($('records').open)list()})
 const migrate=document.createElement('button');migrate.type='button';migrate.textContent='Copier mes anciens devis locaux';$('records').append(migrate);
-migrate.onclick=()=>{if(!lpSession)return alert('Connectez-vous au compte auquel ces anciens devis appartiennent.');try{
- const old=JSON.parse(localStorage.getItem(quoteLegacy)||'[]');
- if(!Array.isArray(old)||!old.every(validQuote))throw Error('Anciens devis illisibles.');
- if(!old.length)return alert('Aucun ancien devis local.');
- if(!confirm('Confirmez que les '+old.length+' anciens devis locaux appartiennent bien à '+lpSession.user.email+'. Les originaux ne seront pas supprimés.'))return;
- quoteWrite(mergeRecords(quoteRead(),old));list();
+migrate.onclick=async()=>{if(!lpSession)return alert('Connectez-vous au compte auquel ces anciens devis appartiennent.');try{
+ const before=quoteRead().length;
+ await importLegacyQuotes(quoteSlot());await importLegacyQuotes(quoteLegacy);list();
+ if(quoteRead().length===before)alert('Aucun nouveau devis importé.');
  }catch(e){alert(e.message||'Copie impossible.')}};
 $('clear').addEventListener('click',()=>$('client').value='')
 })()

@@ -18,7 +18,7 @@ async function mock(route){
  if(method==='GET')return json(route,200,row?[row]:[]);
  if(method==='POST'&&row)return json(route,409,{});
  if(method==='PATCH'&&Number(u.searchParams.get('revision')?.slice(3))!==row?.revision)return json(route,200,[]);
- const next={parts:structuredClone(body.parts),sales:structuredClone(body.sales),revision:(row?.revision||0)+1};state.set(idx,next);return json(route,200,[next])
+ const next={parts:structuredClone(body.parts),sales:structuredClone(body.sales),quotes:structuredClone(body.quotes||row?.quotes||[]),revision:(row?.revision||0)+1};state.set(idx,next);return json(route,200,[next])
 }
 let browser,url;
 async function context(cloud=false,viewport={width:390,height:844}){
@@ -85,7 +85,12 @@ const qty=(s,ref)=>s.parts.find(p=>p[1]===ref)?.[6];
   const A=await context(true),B=await context(true),C=await context(true);
   await login(A.p,0);await add(A.p,{ref:'CLOUD-QA-1',qty:3});assert.equal(state.get(0).parts[0][6],3);await A.p.locator('#lpSyncBadge.sync-ok').waitFor();assert((await A.p.locator('#lpSyncDetail').innerText()).includes('1 référence(s)'));
   await login(B.p,0);assert.equal(qty(await snapshot(B.p),'CLOUD-QA-1'),3);
-  await login(C.p,1);assert.equal((await snapshot(C.p)).parts.length,0);await C.p.locator('#lpSyncBadge.sync-local').waitFor();
+  await login(C.p,1);assert.equal((await snapshot(C.p)).parts.length,0);
+  await A.c.setOffline(true);await select(A.p,'CLOUD-QA-1');await A.p.locator('#client').fill('Devis Cloud QA');await A.p.locator('#archive').click();await A.p.locator('#receipt').waitFor({state:'visible'});assert.equal((await snapshot(A.p)).quotes.length,1);assert((await snapshot(A.p)).pending);await A.p.locator('#receipt button').first().click();await A.p.locator('#clear').click();
+  await A.c.setOffline(false);await A.p.waitForFunction(()=>lpState&&!lpState.pending);assert.equal(state.get(0).quotes.filter(q=>!q.deleted).length,1);
+  await B.p.locator('#lpConnect').click();await B.p.waitForFunction(()=>quoteRead().length===1);
+  assert.equal((await snapshot(C.p)).quotes.length,0);await B.p.evaluate(async()=>{await quoteWrite([])});await B.p.waitForFunction(()=>!lpState.pending);assert.equal(state.get(0).quotes[0].deleted,true);
+  await A.p.locator('#lpConnect').click();await A.p.waitForFunction(()=>quoteRead().length===0);console.log('PASS cloud quote offline, sync across devices, deletion, and account isolation');await C.p.locator('#lpSyncBadge.sync-local').waitFor();
   await A.c.setOffline(true);await select(A.p,'CLOUD-QA-1');await checkout(A.p);assert((await snapshot(A.p)).pending);await A.p.locator('#lpSyncBadge.sync-wait').waitFor();assert.equal(state.get(0).parts[0][6],3);
   await A.c.setOffline(false);await A.p.waitForFunction(()=>lpState&&!lpState.pending,{},{timeout:25000});assert.equal(state.get(0).parts[0][6],2);assert.equal(state.get(0).sales.length,1);await A.p.locator('#lpSyncBadge.sync-ok').waitFor();
   await B.p.locator('#lpConnect').click();await B.p.waitForFunction(()=>mine[0]?.[6]===2);assert.equal((await snapshot(B.p)).sales.length,1);

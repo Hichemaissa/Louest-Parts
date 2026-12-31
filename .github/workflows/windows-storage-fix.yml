@@ -33,9 +33,11 @@ jobs:
           node windows/prepare.cjs desktop/phones.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Location desktop
-          '{"name":"louest-parts","version":"1.0.3","main":"main.cjs","description":"Louest Parts","author":"Louest Parts"}' | Set-Content -Encoding utf8 package.json
-          npm install --save-dev electron@35 electron-builder@26
+          '{"name":"louest-parts","version":"1.0.4","main":"main.cjs","description":"Louest Parts","author":"Louest Parts"}' | Set-Content -Encoding utf8 package.json
+          npm install --save-dev --save-exact electron@45.8.3 electron-builder@26.18.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm audit --json
+          $global:LASTEXITCODE=0
       - name: Smoke test Windows application and persistence
         shell: pwsh
         working-directory: desktop
@@ -54,6 +56,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
-          name: Louest-Parts-Windows-1.0.3
+          name: Louest-Parts-Windows-1.0.4
           path: desktop/dist/*.exe
           if-no-files-found: error

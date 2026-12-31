@@ -27,9 +27,11 @@ jobs:
           node demo/prepare.cjs desktop/phones.js
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Location desktop
-          '{"name":"louest-parts-demo","version":"1.0.0","main":"main.cjs","description":"Louest Parts - Demo 15 jours","author":"Louest Tech"}' | Set-Content -Encoding utf8 package.json
-          npm install --save-dev electron@35 electron-builder@26
+          '{"name":"louest-parts-demo","version":"1.0.1","main":"main.cjs","description":"Louest Parts - Demo 15 jours","author":"Louest Tech"}' | Set-Content -Encoding utf8 package.json
+          npm install --save-dev --save-exact electron@45.8.3 electron-builder@26.18.0
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm audit --json
+          $global:LASTEXITCODE=0
       - name: Test first launch, expiry, data retention and paid activation
         shell: pwsh
         working-directory: desktop
@@ -77,7 +79,8 @@ jobs:
           node demo/prepare.cjs mobile/www/phones.js --android
           cd mobile
           npm init -y
-          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --save-exact @capacitor/core@7.6.11 @capacitor/cli@7.6.11 @capacitor/android@7.6.11
+          npm audit --json || true
           npx cap init "Louest Parts Demo" com.louest.parts.demo --web-dir www
           node -e 'const fs=require("fs");let c=JSON.parse(fs.readFileSync("capacitor.config.json","utf8"));c.android={...(c.android||{}),adjustMarginsForEdgeToEdge:"auto",backgroundColor:"#101f32",webContentsDebuggingEnabled:false};fs.writeFileSync("capacitor.config.json",JSON.stringify(c,null,2))'
           npx cap add android
@@ -111,4 +114,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create louest-parts-demo-v1.0.0 demo-release/Louest-Parts-Demo-Windows.exe demo-release/Louest-Parts-Demo-Android.apk --target "${{ github.sha }}" --title "Louest Parts — Démo gratuite 15 jours" --notes "Édition locale de démonstration. 15 jours gratuits dès le premier lancement, activation payante ensuite, données conservées. Windows et APK Android de test. Contact Louest Tech : 0549 40 26 42. Aucun générateur ni clé privée ne sont inclus."
+          gh release create louest-parts-demo-v1.0.1 demo-release/Louest-Parts-Demo-Windows.exe demo-release/Louest-Parts-Demo-Android.apk --target "${{ github.sha }}" --title "Louest Parts — Démo gratuite 15 jours" --notes "Édition locale de démonstration. 15 jours gratuits dès le premier lancement, activation payante ensuite, données conservées. Windows et APK Android de test. Contact Louest Tech : 0549 40 26 42. Aucun générateur ni clé privée ne sont inclus."

@@ -45,7 +45,8 @@ jobs:
           cp index.html phones.js lp-192.png mobile/www/
           cd mobile
           npm init -y
-          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npm install --save-exact @capacitor/core@7.6.11 @capacitor/cli@7.6.11 @capacitor/android@7.6.11
+          npm audit --json || true
           npx cap init "Louest Parts" com.louest.parts --web-dir www
           node -e 'const fs=require("fs");let c=JSON.parse(fs.readFileSync("capacitor.config.json","utf8"));c.android={...(c.android||{}),adjustMarginsForEdgeToEdge:"auto",backgroundColor:"#101f32"};fs.writeFileSync("capacitor.config.json",JSON.stringify(c,null,2))'
           npx cap add android
