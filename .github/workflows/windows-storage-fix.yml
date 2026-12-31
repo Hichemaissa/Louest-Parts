@@ -38,6 +38,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm audit --json
           $global:LASTEXITCODE=0
+          npx install-electron --no
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Smoke test Windows application and persistence
         shell: pwsh
         working-directory: desktop
